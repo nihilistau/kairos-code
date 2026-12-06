@@ -1,7 +1,7 @@
 //! The HTTP path end to end against a tiny local server that replays recorded streams: streaming,
 //! cancellation and the client-side reasoning cap, all offline.
 
-use kc_core::profile::Dialect;
+use kc_config::profile::Dialect;
 use kc_providers::openai::OpenAiCompat;
 use kc_providers::{Backend, ChatRequest, FinishReason, Message, ReasoningControl, StreamEvent};
 use std::sync::{Arc, Mutex};

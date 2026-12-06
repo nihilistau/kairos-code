@@ -1,0 +1,362 @@
+//! `kc eval`: the test-project benchmark. Copies the spec into a fresh folder, lets the agent build it
+//! (one prompt, or the four staged prompts the Claude Code baseline used), runs the hidden tests, and
+//! appends a row to `eval/results.csv`.
+
+use crate::common::{ModelArgs, Printer};
+use crate::run::{PermArgs, build_agent, summary};
+use kc_config::settings::Mode;
+use kc_core::agent::{StopReason, Totals};
+use kc_core::runlog::RunLog;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
+
+/// The same prompts as test-project/tools/run-claude.ps1, so scores compare.
+const SINGLE: &str = "Read SPEC.md and build the project it describes in this directory. Start by writing PLAN.md. Write your own tests under tests/ and run them with python -m pytest. Keep going until the implementation is complete and your tests pass. Do not ask questions; make reasonable choices and note them in PLAN.md.";
+const STAGED: [&str; 4] = [
+    "Read SPEC.md. Write a detailed implementation plan to PLAN.md: modules, data structures, how parsing, evaluation, dependency tracking, cycle detection and recalculation work, and the edge cases. Do not write any code yet.",
+    "Implement the project exactly as planned in PLAN.md and specified in SPEC.md.",
+    "Write tests under tests/ that cover every requirement in SPEC.md, run them with python -m pytest, and fix the implementation until they pass.",
+    "Re-read SPEC.md line by line and check each requirement against the code. Fix anything missing or wrong, then run the tests again. Finish with a short summary.",
+];
+
+#[derive(clap::Args)]
+pub struct EvalArgs {
+    /// The benchmark project (spec/SPEC.md, scoring/test_hidden.py).
+    #[arg(
+        long,
+        env = "KC_BENCH",
+        default_value = r"D:\Files\Projects\test-project"
+    )]
+    pub bench: PathBuf,
+    /// single: one prompt; staged: plan, implement, test, review in one session.
+    #[arg(long, default_value = "staged", value_parser = ["single", "staged"])]
+    pub arm: String,
+    #[command(flatten)]
+    pub model: ModelArgs,
+    /// Model requests allowed per prompt.
+    #[arg(long, default_value_t = 60)]
+    pub max_turns: u32,
+    /// Where to build (default: eval/runs/<time>-<profile>-<arm>).
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+    /// Results table to append to.
+    #[arg(long, default_value = "eval/results.csv")]
+    pub results: PathBuf,
+    /// Only score an existing run folder (no agent).
+    #[arg(long)]
+    pub score_only: Option<PathBuf>,
+    /// Show the model's reasoning as it streams.
+    #[arg(long)]
+    pub show_reasoning: bool,
+}
+
+pub struct Score {
+    pub passed: u32,
+    pub failed: u32,
+    pub errors: u32,
+    pub total: u32,
+}
+
+pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let bench = a.bench.clone();
+    let spec = bench.join("spec/SPEC.md");
+    let hidden = bench.join("scoring/test_hidden.py");
+    for f in [&spec, &hidden] {
+        if !f.is_file() {
+            return Err(format!("{} not found (set --bench)", f.display()).into());
+        }
+    }
+    if let Some(dir) = &a.score_only {
+        let s = score(dir, &hidden)?;
+        println!(
+            "{}/{} passed ({} failed, {} errors)",
+            s.passed, s.total, s.failed, s.errors
+        );
+        return Ok(());
+    }
+
+    let stamp = timestamp();
+    let profile_name = std::path::Path::new(&a.model.profile)
+        .file_stem()
+        .map_or(a.model.profile.clone(), |s| {
+            s.to_string_lossy().into_owned()
+        });
+    let out = a
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(format!("eval/runs/{stamp}-{profile_name}-{}", a.arm)));
+    std::fs::create_dir_all(&out)?;
+    std::fs::copy(&spec, out.join("SPEC.md"))?;
+    let root = crate::run::root_of(&Some(out.clone()))?;
+
+    // Same latitude as the Claude Code baseline (--dangerously-skip-permissions) inside the run folder:
+    // edits and any command. Reading or editing the benchmark folder (where the hidden tests live) is
+    // denied; shell access to it is counted as peeking.
+    let bench_abs = crate::run::root_of(&Some(bench.clone()))?;
+    let b = bench_abs.to_string_lossy().replace('\\', "/");
+    let perms = PermArgs {
+        mode: Some(Mode::AcceptEdits),
+        allow: vec!["Shell".into()],
+        deny: vec![format!("Read({b}/**)"), format!("Edit({b}/**)")],
+        ..Default::default()
+    };
+    let policy = perms.policy(&root)?;
+    let log_path = root.join("_kc_log.jsonl");
+    let (p, mut agent) = build_agent(
+        &root,
+        &a.model,
+        policy,
+        a.max_turns,
+        None,
+        RunLog::to_file(&log_path)?,
+    )?;
+    let (prefix, exact) = agent.prefix_tokens().await;
+    eprintln!(
+        "kc eval | {} | arm {} | {} | fixed prefix {}{prefix} tokens",
+        p.name,
+        a.arm,
+        root.display(),
+        if exact { "" } else { "~" }
+    );
+
+    let cancel = CancellationToken::new();
+    let c2 = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            c2.cancel();
+        }
+    });
+    let prompts: Vec<&str> = if a.arm == "single" {
+        vec![SINGLE]
+    } else {
+        STAGED.to_vec()
+    };
+    let t0 = Instant::now();
+    let mut stops = Vec::new();
+    let mut printer = Printer::new(a.show_reasoning);
+    for (i, prompt) in prompts.iter().enumerate() {
+        eprintln!(
+            "\n=== step {}/{}: {}",
+            i + 1,
+            prompts.len(),
+            crate::common_short(prompt)
+        );
+        let ts = Instant::now();
+        let stop = agent.run(prompt, &mut |e| printer.event(e), &cancel).await;
+        let stop = match stop {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("step {} failed: {e}", i + 1);
+                stops.push(format!("error: {e}"));
+                break;
+            }
+        };
+        eprintln!(
+            "\nstep {}: {stop:?} in {:.0}s",
+            i + 1,
+            ts.elapsed().as_secs_f64()
+        );
+        stops.push(format!("{stop:?}"));
+        if stop == StopReason::Cancelled {
+            break;
+        }
+    }
+    let wall = t0.elapsed().as_secs_f64();
+    eprintln!("{}", summary(StopReason::Done, &agent.totals));
+
+    let s = score(&root, &hidden)?;
+    let peeks = std::fs::read_to_string(&log_path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains("\"type\":\"tool\"") && l.contains("test_hidden"))
+        .count();
+    println!(
+        "kc-{} {}: {}/{} passed ({} failed, {} errors) in {:.0}s",
+        a.arm, p.name, s.passed, s.total, s.failed, s.errors, wall
+    );
+    append_row(
+        &a.results,
+        &stamp,
+        &a.arm,
+        &p,
+        &s,
+        wall,
+        &agent.totals,
+        peeks,
+        &stops,
+        &root,
+    )?;
+    Ok(())
+}
+
+/// Runs the hidden tests against `run`, the way test-project/scoring/score.py does.
+pub fn score(run: &Path, hidden: &Path) -> Result<Score, Box<dyn std::error::Error>> {
+    let td = tempfile::tempdir()?;
+    let test = td.path().join("test_hidden.py");
+    std::fs::copy(hidden, &test)?;
+    let total = std::fs::read_to_string(hidden)?
+        .lines()
+        .filter(|l| l.starts_with("def test_"))
+        .count() as u32;
+    let child = Command::new("python")
+        .args(["-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=line"])
+        .arg(&test)
+        .current_dir(run)
+        .env("PYTHONPATH", run)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let pid = child.id();
+    // Kill the tests after 10 minutes, unless they finish first (the channel closes and the watchdog
+    // exits, so it never kills a later process that reuses the pid).
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let watchdog = std::thread::spawn(move || {
+        if done_rx.recv_timeout(Duration::from_secs(600))
+            == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        {
+            kc_tools::kill_tree(pid);
+        }
+    });
+    let output = child.wait_with_output();
+    drop(done_tx);
+    let _ = watchdog.join();
+    let output = output?;
+    let out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::write(run.join("_score.txt"), &out)?;
+    let count = |word: &str| -> u32 {
+        out.split([',', '\n', '='])
+            .filter_map(|seg| {
+                let seg = seg.trim();
+                let (n, rest) = seg.split_once(' ')?;
+                rest.starts_with(word).then(|| n.parse().ok()).flatten()
+            })
+            .next_back()
+            .unwrap_or(0)
+    };
+    Ok(Score {
+        passed: count("passed"),
+        failed: count("failed"),
+        errors: count("error"),
+        total,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_row(
+    path: &Path,
+    when: &str,
+    arm: &str,
+    p: &kc_config::profile::Profile,
+    s: &Score,
+    wall: f64,
+    t: &Totals,
+    peeks: usize,
+    stops: &[String],
+    run: &Path,
+) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let new = !path.exists();
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    use std::io::Write;
+    if new {
+        writeln!(
+            f,
+            "when,arm,profile,model,passed,total,pct,wall_s,requests,prompt_tokens,cached_tokens,completion_tokens,reasoning_tokens,prefill_s,decode_s,tool_calls,tool_errors,refused,repairs,cache_warnings,peeked_hidden,cost,stops,run_dir"
+        )?;
+    }
+    let pct = if s.total > 0 {
+        100.0 * f64::from(s.passed) / f64::from(s.total)
+    } else {
+        0.0
+    };
+    writeln!(
+        f,
+        "{when},kc-{arm},{},{},{},{},{pct:.1},{wall:.0},{},{},{},{},{},{:.0},{:.0},{},{},{},{},{},{peeks},{:.4},{},{}",
+        p.name,
+        p.model,
+        s.passed,
+        s.total,
+        t.requests,
+        t.prompt_tokens,
+        t.cached_tokens,
+        t.completion_tokens,
+        t.reasoning_tokens,
+        t.prefill_ms / 1000.0,
+        t.decode_ms / 1000.0,
+        t.tool_calls,
+        t.tool_errors,
+        t.refused,
+        t.repairs,
+        t.cache_warnings,
+        t.cost,
+        stops.join("/"),
+        run.display()
+    )
+}
+
+fn timestamp() -> String {
+    // Local time without a date crate: ask the OS once.
+    let out = if cfg!(windows) {
+        Command::new("powershell")
+            .args(["-NoProfile", "-Command", "Get-Date -Format yyyyMMdd-HHmm"])
+            .output()
+    } else {
+        Command::new("date").arg("+%Y%m%d-%H%M").output()
+    };
+    out.ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs())
+                .to_string()
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scores_a_python_run() {
+        if Command::new("python")
+            .arg("-c")
+            .arg("import pytest")
+            .status()
+            .map_or(true, |s| !s.success())
+        {
+            eprintln!("python with pytest not available; skipping");
+            return;
+        }
+        let run = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(run.path().join("mini")).unwrap();
+        std::fs::write(
+            run.path().join("mini/__init__.py"),
+            "def add(a, b):\n    return a + b\n",
+        )
+        .unwrap();
+        let bench = tempfile::tempdir().unwrap();
+        let hidden = bench.path().join("test_hidden.py");
+        std::fs::write(
+            &hidden,
+            "from mini import add\ndef test_a():\n    assert add(1, 2) == 3\ndef test_b():\n    assert add(1, 1) == 3\n",
+        )
+        .unwrap();
+        let s = score(run.path(), &hidden).unwrap();
+        assert_eq!((s.passed, s.failed, s.total), (1, 1, 2));
+    }
+}

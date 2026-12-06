@@ -4,7 +4,7 @@ use crate::repair::{RawArgs, RawCall, calls_in_text, repair_call};
 use crate::stream::{Clock, collect_sse};
 use crate::types::*;
 use crate::{LlamaTimings, ProviderError};
-use kc_core::profile::Dialect;
+use kc_config::profile::Dialect;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -174,6 +174,40 @@ impl OpenAiCompat {
         }
         c.reasoning_capped = capped;
         Ok(c)
+    }
+
+    /// Exact prompt size for `req` on llama-server (chat template applied, tools included), without
+    /// generating: `/apply-template` then `/tokenize`. `None` for other dialects.
+    pub async fn count_prompt_tokens(
+        &self,
+        req: &ChatRequest,
+    ) -> Result<Option<u64>, ProviderError> {
+        if self.dialect != Dialect::LlamaServer {
+            return Ok(None);
+        }
+        let root = self.base_url.trim_end_matches('/').trim_end_matches("/v1");
+        let mut body = self.body(req);
+        body.as_object_mut().map(|o| o.remove("stream"));
+        let applied: Value = self
+            .http
+            .post(format!("{root}/apply-template"))
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let prompt = applied["prompt"].as_str().unwrap_or_default();
+        let tokens: Value = self
+            .http
+            .post(format!("{root}/tokenize"))
+            .json(&json!({"content": prompt, "add_special": false, "parse_special": true}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(tokens["tokens"].as_array().map(|t| t.len() as u64))
     }
 
     /// `base_url` with `/v1` added for servers configured by host only (llama-server's root also serves

@@ -5,7 +5,7 @@
 //! The local ones need the llama-server from the `qwen4-35b-local` profile; the OpenRouter one needs the
 //! key the profile names.
 
-use kc_core::profile::Profile;
+use kc_config::profile::Profile;
 use kc_providers::{Backend, ChatRequest, Completion, Message, ReasoningControl, ToolDef};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;

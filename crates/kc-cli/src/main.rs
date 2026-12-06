@@ -1,5 +1,10 @@
+mod common;
+mod eval;
+mod run;
+
 use clap::{Parser, Subcommand};
-use kc_core::profile::{self, Profile};
+use kc_config::profile::{self, Profile};
+
 use kc_providers::{Backend, ChatRequest, Completion, Message, ReasoningControl, StreamEvent};
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
@@ -17,6 +22,15 @@ struct Cli {
 enum Cmd {
     /// Ask a model one question and stream the answer, with a stats footer.
     Ask(AskArgs),
+    /// Run the agent on a task, headless.
+    Run(run::RunArgs),
+    /// Run the test-project benchmark and record the score.
+    Eval(eval::EvalArgs),
+}
+
+/// First line of a prompt, shortened, for step headers.
+pub(crate) fn common_short(s: &str) -> String {
+    kc_tools::clip(s.lines().next().unwrap_or(""), 100)
 }
 
 #[derive(clap::Args)]
@@ -57,9 +71,14 @@ fn main() -> ExitCode {
             println!("kc {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Some(Cmd::Ask(a)) => {
+        Some(cmd) => {
             let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-            match rt.block_on(ask(a)) {
+            let res = match cmd {
+                Cmd::Ask(a) => rt.block_on(ask(a)),
+                Cmd::Run(a) => rt.block_on(run::run(a)),
+                Cmd::Eval(a) => rt.block_on(eval::eval(a)),
+            };
+            match res {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("kc: {e}");

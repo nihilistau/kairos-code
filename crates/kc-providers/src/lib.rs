@@ -12,7 +12,7 @@ pub mod types;
 
 pub use types::*;
 
-use kc_core::profile::{BackendKind, Dialect, Profile, ProfileError};
+use kc_config::profile::{BackendKind, Dialect, Profile, ProfileError};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -61,6 +61,17 @@ impl Backend {
                 base_url: p.base_url.clone(),
             }),
         })
+    }
+
+    /// Exact prompt tokens for `req` where the backend can count them without generating.
+    pub async fn count_prompt_tokens(
+        &self,
+        req: &ChatRequest,
+    ) -> Result<Option<u64>, ProviderError> {
+        match self {
+            Self::OpenAi(o) => o.count_prompt_tokens(req).await,
+            _ => Ok(None),
+        }
     }
 
     /// True when this backend takes a reasoning budget itself; otherwise `chat` enforces it.

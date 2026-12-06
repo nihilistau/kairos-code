@@ -1,0 +1,408 @@
+//! Deciding whether a tool call may run.
+
+use globset::GlobBuilder;
+use kc_config::settings::{Mode, Rule, Settings};
+use kc_tools::{Access, Tool};
+use serde::Serialize;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    Allow,
+    Ask,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Decision {
+    pub verdict: Verdict,
+    pub reason: String,
+}
+
+impl Decision {
+    fn new(verdict: Verdict, reason: impl Into<String>) -> Self {
+        Self {
+            verdict,
+            reason: reason.into(),
+        }
+    }
+}
+
+pub struct Policy {
+    pub settings: Settings,
+    pub root: PathBuf,
+    /// `--yolo`: lets mode `bypass` take effect.
+    pub bypass_allowed: bool,
+}
+
+/// Rule names a tool answers to. `Read` covers every reading tool and `Edit` every writing one.
+fn rule_names(tool: &str) -> &'static [&'static str] {
+    match tool {
+        "read" => &["Read"],
+        "glob" => &["Read", "Glob"],
+        "grep" => &["Read", "Grep"],
+        "write" => &["Edit", "Write"],
+        "edit" => &["Edit"],
+        "shell" => &["Shell"],
+        "todo" => &["Todo"],
+        _ => &[],
+    }
+}
+
+impl Policy {
+    pub fn mode(&self) -> Mode {
+        match self.settings.mode {
+            Mode::Bypass if !self.bypass_allowed => Mode::Default,
+            m => m,
+        }
+    }
+
+    pub fn check(&self, tool: &dyn Tool, args: &Value) -> Decision {
+        let access = tool.access();
+        let mode = self.mode();
+        if mode == Mode::Plan && matches!(access, Access::Write | Access::Exec) {
+            return Decision::new(Verdict::Deny, "plan mode is read-only");
+        }
+        let names = rule_names(tool.name());
+        let subject = tool.subject(args);
+        let parts: Vec<String> = match (access, &subject) {
+            (Access::Exec, Some(cmd)) => split_command(cmd),
+            _ => Vec::new(),
+        };
+        let applies = |r: &Rule, all_parts: bool| -> bool {
+            if !names.iter().any(|n| n.eq_ignore_ascii_case(&r.tool)) {
+                return false;
+            }
+            let Some(pat) = &r.pattern else { return true };
+            match (access, &subject) {
+                (Access::Exec, Some(_)) => {
+                    if all_parts {
+                        !parts.is_empty() && parts.iter().all(|p| command_matches(pat, p))
+                    } else {
+                        parts.iter().any(|p| command_matches(pat, p))
+                    }
+                }
+                (Access::Read | Access::Write, Some(p)) => self.path_matches(pat, &self.abs(p)),
+                _ => false,
+            }
+        };
+        if let Some(r) = self.settings.deny.iter().find(|r| applies(r, false)) {
+            return Decision::new(Verdict::Deny, format!("denied by {r} ({})", r.source));
+        }
+        if let Some(r) = self.settings.ask.iter().find(|r| applies(r, false)) {
+            return Decision::new(Verdict::Ask, format!("{r} needs approval ({})", r.source));
+        }
+        if access == Access::Exec && parts.len() > 1 {
+            // Every part of a compound command needs its own allow rule.
+            let rules: Vec<&Rule> = parts
+                .iter()
+                .filter_map(|part| {
+                    self.settings.allow.iter().find(|r| {
+                        names.iter().any(|n| n.eq_ignore_ascii_case(&r.tool))
+                            && r.pattern
+                                .as_deref()
+                                .is_none_or(|pat| command_matches(pat, part))
+                    })
+                })
+                .collect();
+            if rules.len() == parts.len() {
+                let list = rules
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Decision::new(Verdict::Allow, format!("allowed by {list}"));
+            }
+        } else if let Some(r) = self.settings.allow.iter().find(|r| applies(r, true)) {
+            return Decision::new(Verdict::Allow, format!("allowed by {r} ({})", r.source));
+        }
+        if mode == Mode::Bypass {
+            return Decision::new(Verdict::Allow, "bypass mode");
+        }
+        let inside = subject
+            .as_deref()
+            .is_some_and(|p| self.abs(p).starts_with(&self.root));
+        match access {
+            Access::Internal => Decision::new(Verdict::Allow, "internal tool"),
+            Access::Read if inside => Decision::new(Verdict::Allow, "read inside the project"),
+            Access::Read => Decision::new(Verdict::Ask, "read outside the project"),
+            Access::Write if inside && mode == Mode::AcceptEdits => {
+                Decision::new(Verdict::Allow, "accept-edits: edit inside the project")
+            }
+            Access::Write if inside => {
+                Decision::new(Verdict::Ask, "edits need approval in default mode")
+            }
+            Access::Write => Decision::new(Verdict::Ask, "edit outside the project"),
+            Access::Exec => Decision::new(
+                Verdict::Ask,
+                "commands need approval unless a rule allows them",
+            ),
+        }
+    }
+
+    fn abs(&self, p: &str) -> PathBuf {
+        let p = expand_home(p);
+        kc_tools::normalize(&self.root.join(p))
+    }
+
+    fn path_matches(&self, pattern: &str, path: &Path) -> bool {
+        let pat = expand_home(pattern);
+        let full = if Path::new(&pat).is_absolute() {
+            pat
+        } else {
+            slash(&kc_tools::normalize(&self.root.join(&pat)))
+        };
+        GlobBuilder::new(&full)
+            .literal_separator(true)
+            .case_insensitive(cfg!(windows))
+            .build()
+            .is_ok_and(|g| g.compile_matcher().is_match(slash(path)))
+    }
+}
+
+fn slash(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
+fn expand_home(p: &str) -> String {
+    match p.strip_prefix("~/") {
+        Some(rest) => match std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+            Some(h) => format!("{}/{rest}", Path::new(&h).display()).replace('\\', "/"),
+            None => p.to_owned(),
+        },
+        None => p.to_owned(),
+    }
+}
+
+/// `prefix:*` matches the prefix as whole words; anything else must match exactly (whitespace collapsed).
+fn command_matches(pattern: &str, command: &str) -> bool {
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cmd = words(command);
+    match pattern.strip_suffix(":*") {
+        Some(prefix) => {
+            let prefix = words(prefix);
+            cmd == prefix || cmd.starts_with(&format!("{prefix} "))
+        }
+        None => cmd == words(pattern),
+    }
+}
+
+/// Splits a command line on `&&`, `||`, `;`, `|` and newlines outside quotes, so an allow rule for
+/// `cargo test:*` doesn't also allow `cargo test && rm -rf ~`.
+pub fn split_command(line: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+                cur.push(c);
+            }
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                cur.push(c);
+            }
+            None if c == ';' || c == '\n' || c == '|' || c == '&' => {
+                if (c == '|' || c == '&') && chars.get(i + 1) == Some(&c) {
+                    i += 1;
+                } else if c == '&' {
+                    // A lone & (background in bash, call operator in PowerShell) still starts a new command.
+                }
+                parts.push(std::mem::take(&mut cur));
+            }
+            None => cur.push(c),
+        }
+        i += 1;
+    }
+    parts.push(cur);
+    parts
+        .into_iter()
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// A rule that would allow this call, to suggest when a headless run refuses.
+pub fn suggest_rule(tool: &dyn Tool, args: &Value) -> Option<String> {
+    let name = rule_names(tool.name()).first()?;
+    match tool.access() {
+        Access::Exec => {
+            let cmd = tool.subject(args)?;
+            let first = split_command(&cmd).into_iter().next()?;
+            let mut w = first.split_whitespace();
+            let prefix = match (w.next(), w.next()) {
+                (Some(a), Some(b)) => format!("{a} {b}"),
+                (Some(a), None) => a.to_owned(),
+                _ => return None,
+            };
+            Some(format!("{name}({prefix}:*)"))
+        }
+        Access::Read | Access::Write => Some(format!("{name}({})", tool.subject(args)?)),
+        Access::Internal => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kc_config::settings::Source;
+    use serde_json::json;
+
+    fn tool(name: &str) -> Box<dyn Tool> {
+        kc_tools::builtin()
+            .into_iter()
+            .find(|t| t.name() == name)
+            .unwrap()
+    }
+
+    fn policy(mode: Mode, allow: &[&str], ask: &[&str], deny: &[&str]) -> Policy {
+        let mut s = Settings::default();
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        s.add_flags(Some(mode), &v(allow), &v(ask), &v(deny))
+            .unwrap();
+        let root = if cfg!(windows) {
+            PathBuf::from("C:\\proj")
+        } else {
+            PathBuf::from("/proj")
+        };
+        Policy {
+            settings: s,
+            root,
+            bypass_allowed: false,
+        }
+    }
+
+    fn v(p: &Policy, t: &str, args: Value) -> Verdict {
+        p.check(tool(t).as_ref(), &args).verdict
+    }
+
+    #[test]
+    fn mode_defaults() {
+        let p = policy(Mode::Default, &[], &[], &[]);
+        assert_eq!(v(&p, "read", json!({"path": "src/a.rs"})), Verdict::Allow);
+        assert_eq!(
+            v(&p, "read", json!({"path": "../other/a.rs"})),
+            Verdict::Ask
+        );
+        assert_eq!(v(&p, "edit", json!({"path": "src/a.rs"})), Verdict::Ask);
+        assert_eq!(v(&p, "shell", json!({"command": "ls"})), Verdict::Ask);
+        assert_eq!(v(&p, "todo", json!({"todos": []})), Verdict::Allow);
+
+        let p = policy(Mode::AcceptEdits, &[], &[], &[]);
+        assert_eq!(v(&p, "write", json!({"path": "src/a.rs"})), Verdict::Allow);
+        assert_eq!(v(&p, "write", json!({"path": "../x"})), Verdict::Ask);
+
+        let p = policy(Mode::Plan, &["Edit", "Shell"], &[], &[]);
+        assert_eq!(v(&p, "edit", json!({"path": "a"})), Verdict::Deny);
+        assert_eq!(v(&p, "shell", json!({"command": "ls"})), Verdict::Deny);
+        assert_eq!(v(&p, "glob", json!({"pattern": "*"})), Verdict::Allow);
+    }
+
+    #[test]
+    fn bypass_needs_yolo() {
+        let mut p = policy(Mode::Bypass, &[], &[], &[]);
+        assert_eq!(v(&p, "shell", json!({"command": "ls"})), Verdict::Ask);
+        p.bypass_allowed = true;
+        assert_eq!(v(&p, "shell", json!({"command": "ls"})), Verdict::Allow);
+    }
+
+    #[test]
+    fn command_rules_cover_every_part() {
+        let p = policy(
+            Mode::Default,
+            &["Shell(cargo test:*)", "Shell(git status)"],
+            &[],
+            &["Shell(git push:*)"],
+        );
+        assert_eq!(
+            v(&p, "shell", json!({"command": "cargo test -q"})),
+            Verdict::Allow
+        );
+        assert_eq!(
+            v(&p, "shell", json!({"command": "cargo testx"})),
+            Verdict::Ask
+        );
+        assert_eq!(
+            v(&p, "shell", json!({"command": "git  status"})),
+            Verdict::Allow
+        );
+        assert_eq!(
+            v(&p, "shell", json!({"command": "cargo test && rm -rf ~"})),
+            Verdict::Ask
+        );
+        assert_eq!(
+            v(&p, "shell", json!({"command": "cargo test; git status"})),
+            Verdict::Allow
+        );
+        assert_eq!(
+            v(
+                &p,
+                "shell",
+                json!({"command": "git status && git push origin"})
+            ),
+            Verdict::Deny
+        );
+        assert_eq!(
+            v(&p, "shell", json!({"command": "echo 'a && git push'"})),
+            Verdict::Ask
+        );
+    }
+
+    #[test]
+    fn path_rules_and_precedence() {
+        let p = policy(
+            Mode::AcceptEdits,
+            &["Read(../shared/**)"],
+            &["Edit(Cargo.toml)"],
+            &["Read(**/.env)", "Edit(secrets/**)"],
+        );
+        assert_eq!(
+            v(&p, "read", json!({"path": "../shared/x/y.md"})),
+            Verdict::Allow
+        );
+        assert_eq!(v(&p, "read", json!({"path": "app/.env"})), Verdict::Deny);
+        assert_eq!(v(&p, "edit", json!({"path": "Cargo.toml"})), Verdict::Ask);
+        assert_eq!(v(&p, "write", json!({"path": "secrets/k"})), Verdict::Deny);
+        assert_eq!(
+            v(&p, "grep", json!({"pattern": "x", "path": "../shared"})),
+            Verdict::Ask
+        );
+        let d = p.check(tool("read").as_ref(), &json!({"path": "a/.env"}));
+        assert!(
+            d.reason.contains("Read(**/.env)") && d.reason.contains("command line"),
+            "{}",
+            d.reason
+        );
+        assert_eq!(p.settings.deny[0].source, Source::Flag);
+    }
+
+    #[test]
+    fn splitting_and_suggestions() {
+        assert_eq!(
+            split_command("a && b || c; d | e\nf"),
+            vec!["a", "b", "c", "d", "e", "f"]
+        );
+        assert_eq!(
+            split_command("echo \"x;y\" && z"),
+            vec!["echo \"x;y\"", "z"]
+        );
+        let s = suggest_rule(
+            tool("shell").as_ref(),
+            &json!({"command": "python -m pytest -q && echo ok"}),
+        );
+        assert_eq!(s.as_deref(), Some("Shell(python -m:*)"));
+        let s = suggest_rule(
+            tool("shell").as_ref(),
+            &json!({"command": "cargo test --all"}),
+        );
+        assert_eq!(s.as_deref(), Some("Shell(cargo test:*)"));
+    }
+}
