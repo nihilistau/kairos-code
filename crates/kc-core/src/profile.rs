@@ -10,6 +10,10 @@ pub enum ProfileError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("no profile named {0:?} (looked in: {1})")]
+    NotFound(String, String),
+    #[error("no API key: env var {0:?} is unset and the profile names no key file")]
+    NoKey(String),
     #[error("parsing {path}: {source}")]
     Parse {
         path: PathBuf,
@@ -35,6 +39,9 @@ pub struct Profile {
     pub backend: BackendKind,
     pub base_url: String,
     pub model: String,
+    /// Request flavour for `openai-compat` backends; inferred from `base_url` when absent.
+    #[serde(default)]
+    pub dialect: Option<Dialect>,
     /// Context window the server is running with, in tokens.
     pub context: u32,
     /// Where the API key is read from at runtime. The key itself never goes in a profile.
@@ -47,6 +54,18 @@ pub struct Profile {
     /// Known quirks, free text, for people and for later per-model handling.
     #[serde(default)]
     pub quirks: Vec<String>,
+}
+
+/// What an `openai-compat` server understands beyond the base API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Dialect {
+    /// llama.cpp's server: `chat_template_kwargs`, `thinking_budget_tokens`, `timings`, `cache_prompt`.
+    LlamaServer,
+    /// OpenRouter: `reasoning: {max_tokens | enabled}`, `usage: {include}`, cost in usage.
+    Openrouter,
+    /// Anything else (LM Studio, vLLM...): no reasoning controls, budget enforced client-side.
+    Generic,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -78,7 +97,49 @@ pub struct Sampler {
     pub max_tokens: Option<u32>,
 }
 
+impl KeySource {
+    /// Reads the key: the env var if it is set and non-empty, else the file. A file may hold other text;
+    /// the first token that looks like a key (`sk-...`) wins, otherwise the trimmed contents.
+    pub fn resolve(&self) -> Result<String, ProfileError> {
+        if let Some(var) = &self.env
+            && let Ok(v) = std::env::var(var)
+            && !v.trim().is_empty()
+        {
+            return Ok(v.trim().to_owned());
+        }
+        let Some(path) = &self.file else {
+            return Err(ProfileError::NoKey(self.env.clone().unwrap_or_default()));
+        };
+        let text = std::fs::read_to_string(path).map_err(|source| ProfileError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        Ok(key_in_text(&text).unwrap_or_else(|| text.trim()).to_owned())
+    }
+}
+
+fn key_in_text(text: &str) -> Option<&str> {
+    text.split(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '=')
+        .find(|t| t.starts_with("sk-") && t.len() > 12)
+}
+
 impl Profile {
+    /// The dialect to speak: the explicit one, else guessed from the URL (OpenRouter by host, local
+    /// servers as llama-server since that is what runs here).
+    pub fn dialect(&self) -> Dialect {
+        if let Some(d) = self.dialect {
+            return d;
+        }
+        let url = self.base_url.to_ascii_lowercase();
+        if url.contains("openrouter.ai") {
+            Dialect::Openrouter
+        } else if url.contains("127.0.0.1") || url.contains("localhost") {
+            Dialect::LlamaServer
+        } else {
+            Dialect::Generic
+        }
+    }
+
     pub fn from_toml(text: &str, path: &Path) -> Result<Self, ProfileError> {
         toml::from_str(text).map_err(|source| ProfileError::Parse {
             path: path.to_owned(),
@@ -93,6 +154,51 @@ impl Profile {
         })?;
         Self::from_toml(&text, path)
     }
+}
+
+/// Finds a profile by path or by name. Names are looked up as `<name>.toml` in `$KC_PROFILES`,
+/// `./profiles`, and `profiles/` next to the binary or up to three levels above it (so `target/release/kc`
+/// finds the repo's profiles).
+pub fn find(name_or_path: &str) -> Result<PathBuf, ProfileError> {
+    let direct = Path::new(name_or_path);
+    if direct.is_file() {
+        return Ok(direct.to_owned());
+    }
+    let file = if name_or_path.ends_with(".toml") {
+        name_or_path.to_owned()
+    } else {
+        format!("{name_or_path}.toml")
+    };
+    let dirs = search_dirs();
+    for dir in &dirs {
+        let candidate = dir.join(&file);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    let looked = dirs
+        .iter()
+        .map(|d| d.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(ProfileError::NotFound(name_or_path.to_owned(), looked))
+}
+
+fn search_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(d) = std::env::var_os("KC_PROFILES") {
+        dirs.push(PathBuf::from(d));
+    }
+    dirs.push(PathBuf::from("profiles"));
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent().map(Path::to_path_buf);
+        for _ in 0..4 {
+            let Some(d) = dir else { break };
+            dirs.push(d.join("profiles"));
+            dir = d.parent().map(Path::to_path_buf);
+        }
+    }
+    dirs
 }
 
 #[cfg(test)]
@@ -118,6 +224,40 @@ mod tests {
             n >= 2,
             "expected the local and OpenRouter profiles, found {n}"
         );
+    }
+
+    #[test]
+    fn dialect_is_inferred_from_the_url() {
+        let p = |url: &str| {
+            Profile::from_toml(
+                &format!(
+                    "name='x'
+backend='openai-compat'
+base_url='{url}'
+model='m'
+context=1"
+                ),
+                Path::new("x.toml"),
+            )
+            .unwrap()
+            .dialect()
+        };
+        assert_eq!(p("https://openrouter.ai/api/v1"), Dialect::Openrouter);
+        assert_eq!(p("http://127.0.0.1:8080"), Dialect::LlamaServer);
+        assert_eq!(p("http://10.0.0.5:1234"), Dialect::Generic);
+    }
+
+    #[test]
+    fn key_is_found_inside_other_text() {
+        assert_eq!(
+            key_in_text(
+                "OpenRouter key:
+  sk-or-v1-abcdef123456  (personal)
+"
+            ),
+            Some("sk-or-v1-abcdef123456")
+        );
+        assert_eq!(key_in_text("nothing here"), None);
     }
 
     #[test]
