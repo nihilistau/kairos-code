@@ -103,3 +103,79 @@ plus engine-only knobs (`eot_bias`, `raw_logits`, `byteexact`, `attn_spans`, `re
 `/v1/chat/completions`. The `SpDaemon` backend returns "unsupported" until the engine runs Qwen4 (E1/E2). E2
 will either add an OpenAI + Anthropic surface to the daemon (its plan says so) or this backend will map onto
 `/v1/chat/stream`. Decide then, by whichever keeps the engine's extra knobs reachable.
+
+## 2026-12-07 — New crate kc-config; kc-core holds the loop
+The agent loop needs the providers and the tools, and the providers need profiles. Profiles therefore moved
+out of `kc-core` into a dependency-free `kc-config`, which also holds the settings files. The graph is now
+`kc-config <- kc-providers, kc-tools <- kc-core <- kc-cli`. `kc-tools` doesn't depend on the providers: a
+tool gives its name, description and JSON schema, and `kc-core` turns those into `ToolDef`s.
+
+## 2026-12-07 — Tools are synchronous and return text
+Tools run on a blocking thread (`spawn_blocking`) and return `Result<String, String>`. A failure is text
+for the model, not a crash; the loop counts it as a tool error. Limits:
+- `read`: 2000 lines, 2000 characters per line.
+- `grep` / `glob`: 200 results. Both respect `.gitignore` and skip hidden folders.
+- `shell`: output keeps the head and tail up to 30k characters.
+
+`edit` needs a unique match unless `replace_all` is set. It matches LF text against CRLF files, since models
+write `\n` while Windows files often have `\r\n`. `shell` runs `pwsh` (falling back to `powershell`) on
+Windows and `bash` elsewhere, with a timeout (default 120 s, max 30 min). On timeout it kills the whole tree:
+`taskkill /T /F` on Windows, a process group on Unix. Tested with a child that spawns a grandchild.
+
+## 2026-12-07 — Permissions modelled on Claude Code
+Rules are `Tool` or `Tool(pattern)` and come from four layers:
+- `~/.kairos-code/settings.toml` (user)
+- `.kc/settings.toml` (project)
+- `.kc/settings.local.toml` (local)
+- `--allow/--ask/--deny/--mode` (flags)
+
+The mode comes from the highest layer that sets one. Rules are pooled, and deny beats ask beats allow,
+whatever the layer. That way a project can't override a user's deny, and a flag can't silently override a
+project's deny.
+
+Rule names: `Read` covers read/glob/grep, `Edit` covers write/edit, plus `Shell` and `Todo`. Path patterns
+are globs relative to the project root (or absolute, or `~/`). Command patterns are exact, or `prefix:*`
+matching whole words.
+
+Compound commands are split on `&&`, `||`, `;`, `|` and newlines outside quotes. Every part needs its own
+allow, and any part can trigger a deny. So `Shell(cargo test:*)` doesn't allow `cargo test && rm -rf ~`.
+
+Modes:
+- `default`: reads inside the project are allowed; everything else asks.
+- `accept-edits`: also allows edits inside the project.
+- `plan`: denies writes and commands even when a rule allows them.
+- `bypass`: allows everything, but only takes effect with `--yolo`.
+
+Headless runs turn "ask" into a refusal. The refusal message tells the model which rule would allow it.
+Every decision is written to the JSONL log.
+
+## 2026-12-07 — Agent loop
+Append-only history: the loop only pushes messages. A test checks that every request's messages start
+with the previous request's messages, byte for byte. After each request the loop expects
+`cached >= 90%` of the previous prompt and warns otherwise. It only does this where llama-server's
+`timings` make the count exact, because cloud providers cache in blocks and report partial hits on a
+correct prefix (seen live on OpenRouter/DeepSeek).
+
+The loop stops when:
+- the model answers without calling a tool (an answer cut off by `length` gets a "Continue.");
+- it reaches `--max-turns`;
+- it reaches `--max-total-tokens`;
+- the next request wouldn't fit the profile's context (compaction is M3);
+- Ctrl-C.
+
+The system prompt has no timestamps or per-run noise except the project path. Measured on llama-server
+(`/apply-template` + `/tokenize`), the whole fixed prefix with all 7 tool schemas is **1050 tokens**, against
+the 4k target.
+
+## 2026-12-07 — kc eval
+`kc eval` copies `SPEC.md` into `eval/runs/<time>-<profile>-<arm>`. It runs either the `single` prompt or
+the four `staged` prompts in one session; both are copied verbatim from test-project's `run-claude.ps1` so
+scores compare with the Claude Code baselines. It then runs `scoring/test_hidden.py` the way `score.py`
+does (copied to a temp folder, `PYTHONPATH` = run folder, 10-minute limit, process tree killed after).
+Results go in `eval/results.csv`, which is tracked. Run folders are ignored.
+
+Permissions match the baseline's `--dangerously-skip-permissions` inside the run folder: accept-edits plus
+any shell command. Reading or editing the benchmark folder is denied, and shell commands that mention
+`test_hidden` are counted as peeking. The row records passed/total, wall time, tokens (prompt, cached,
+completion, reasoning), llama-server prefill and decode seconds, tool calls and errors, refusals, repairs,
+cache warnings, cost and the stop reason of each step.
