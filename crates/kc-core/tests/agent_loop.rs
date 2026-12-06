@@ -25,7 +25,10 @@ fn usage(prompt: u64, cached: u64) -> String {
     format!(
         "data: {}\n\ndata: [DONE]\n\n",
         json!({"choices": [], "usage": {"prompt_tokens": prompt, "completion_tokens": 10,
-            "prompt_tokens_details": {"cached_tokens": cached}}})
+            "prompt_tokens_details": {"cached_tokens": cached}},
+            "timings": {"cache_n": cached, "prompt_n": prompt - cached, "prompt_ms": 10.0,
+                "prompt_per_second": 100.0, "predicted_n": 10, "predicted_ms": 100.0,
+                "predicted_per_second": 100.0}})
     )
 }
 
