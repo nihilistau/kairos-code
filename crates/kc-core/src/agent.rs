@@ -26,6 +26,9 @@ pub struct Config {
     pub min_p: Option<f32>,
     /// The model's context window; the run stops before overflowing it (compaction is M3).
     pub context: u32,
+    /// Send earlier turns' reasoning back to the model. Off by default: it was two thirds of the context
+    /// in the first benchmark run, and dropping it only costs re-prefilling the newest turn.
+    pub keep_reasoning: bool,
 }
 
 /// What the caller sees while the agent works.
@@ -227,7 +230,11 @@ impl Agent {
             self.account(turns, &c, on);
             let calls = c.message.tool_calls.clone();
             let finish = c.finish;
-            self.messages.push(c.message.clone());
+            let mut kept = c.message.clone();
+            if !self.cfg.keep_reasoning {
+                kept.reasoning = None;
+            }
+            self.messages.push(kept);
             on(Event::TurnEnd {
                 turn: turns,
                 completion: Box::new(c),

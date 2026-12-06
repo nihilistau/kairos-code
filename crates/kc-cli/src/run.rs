@@ -87,6 +87,7 @@ pub fn build_agent(
         top_k: p.sampler.top_k,
         min_p: p.sampler.min_p,
         context: p.context,
+        keep_reasoning: false,
     };
     let agent = Agent::new(backend, kc_tools::Ctx::new(root), policy, cfg, log);
     Ok((p, agent))

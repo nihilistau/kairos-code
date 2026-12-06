@@ -50,6 +50,9 @@ pub struct EvalArgs {
     /// Show the model's reasoning as it streams.
     #[arg(long)]
     pub show_reasoning: bool,
+    /// Number of hidden tests, for the percentage (test_hidden.py has 75, some parametrised).
+    #[arg(long, default_value_t = 75)]
+    pub hidden_total: u32,
 }
 
 pub struct Score {
@@ -69,7 +72,7 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if let Some(dir) = &a.score_only {
-        let s = score(dir, &hidden)?;
+        let s = score(dir, &hidden, a.hidden_total)?;
         println!(
             "{}/{} passed ({} failed, {} errors)",
             s.passed, s.total, s.failed, s.errors
@@ -166,7 +169,7 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
     let wall = t0.elapsed().as_secs_f64();
     eprintln!("{}", summary(StopReason::Done, &agent.totals));
 
-    let s = score(&root, &hidden)?;
+    let s = score(&root, &hidden, a.hidden_total)?;
     let peeks = std::fs::read_to_string(&log_path)
         .unwrap_or_default()
         .lines()
@@ -192,14 +195,10 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Runs the hidden tests against `run`, the way test-project/scoring/score.py does.
-pub fn score(run: &Path, hidden: &Path) -> Result<Score, Box<dyn std::error::Error>> {
+pub fn score(run: &Path, hidden: &Path, total: u32) -> Result<Score, Box<dyn std::error::Error>> {
     let td = tempfile::tempdir()?;
     let test = td.path().join("test_hidden.py");
     std::fs::copy(hidden, &test)?;
-    let total = std::fs::read_to_string(hidden)?
-        .lines()
-        .filter(|l| l.starts_with("def test_"))
-        .count() as u32;
     let child = Command::new("python")
         .args(["-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=line"])
         .arg(&test)
@@ -241,11 +240,12 @@ pub fn score(run: &Path, hidden: &Path) -> Result<Score, Box<dyn std::error::Err
             .next_back()
             .unwrap_or(0)
     };
+    let (passed, failed, errors) = (count("passed"), count("failed"), count("error"));
     Ok(Score {
-        passed: count("passed"),
-        failed: count("failed"),
-        errors: count("error"),
-        total,
+        passed,
+        failed,
+        errors,
+        total: total.max(passed + failed),
     })
 }
 
@@ -356,7 +356,7 @@ mod tests {
             "from mini import add\ndef test_a():\n    assert add(1, 2) == 3\ndef test_b():\n    assert add(1, 1) == 3\n",
         )
         .unwrap();
-        let s = score(run.path(), &hidden).unwrap();
+        let s = score(run.path(), &hidden, 2).unwrap();
         assert_eq!((s.passed, s.failed, s.total), (1, 1, 2));
     }
 }

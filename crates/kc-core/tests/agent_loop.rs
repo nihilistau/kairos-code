@@ -111,6 +111,7 @@ fn agent(url: String, root: &std::path::Path, mode: Mode, allow: &[&str], log: R
         top_k: None,
         min_p: None,
         context: 32768,
+        keep_reasoning: false,
     };
     Agent::new(backend, kc_tools::Ctx::new(root), policy, cfg, log)
 }
