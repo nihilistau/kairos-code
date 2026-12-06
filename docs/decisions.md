@@ -17,3 +17,31 @@ Fork point: kairos-engine `bbdbad619cf3ed5181c6147d7c71f22ef99b5508` (export of 
 - Wins out: `git format-patch` in kairos-code-engine, then `git am --directory=engine` in shannon-prime-kairos. The
   next export carries them to kairos-engine, and the following upstream merge is a no-op for those files.
 - Never commit to kairos-engine directly; the exporter overwrites it.
+
+## 2026-12-07 — Async runtime: tokio
+Every crate that needs async (providers streaming, MCP, the HTTP server, shell tools with timeouts) is
+network- or process-bound, and reqwest, axum, rmcp and ratatui's async examples all assume tokio. One runtime,
+multi-threaded, started in `kc`. Nothing in the agent loop is CPU-heavy enough to want a different model.
+
+## 2026-12-07 — HTTP client: reqwest, TLS decided in M1
+reqwest 0.13 is the obvious client for JSON + SSE streaming. Its default TLS is rustls on aws-lc-rs, which
+needs cmake (and NASM on some setups) to build on Windows. M0 only talks to `http://127.0.0.1`, so the smoke
+test uses reqwest with default features off (no TLS). M1 needs HTTPS for OpenRouter and Anthropic: try the
+default features first and measure the clean-build cost on this machine and in CI; fall back to
+`rustls-no-provider` + the ring provider, or `native-tls` (SChannel) on Windows, if aws-lc-sys is a pain.
+
+## 2026-12-07 — TUI library: ratatui (with crossterm)
+The maintained choice, works in Windows Terminal and conhost through crossterm, and keeps rendering under our
+control, which matters for streaming tokens and permission prompts without redrawing the whole screen.
+Added when M3 starts, not before.
+
+## 2026-12-07 — Config: one TOML file per profile, strict parsing
+Profiles live in `profiles/*.toml` and parse into `kc_core::profile::Profile` with serde +
+`deny_unknown_fields`, so a typo or a key in the wrong table fails loudly (it caught `quirks` sitting under
+`[sampler]` on the first run). Keys are never in a profile: `[key]` names an env var (wins) and/or a file
+read at runtime. CLI flags (`--profile`) select a profile; no layered global config until something needs it.
+
+## 2026-12-07 — Crate layout as in PLAN.md
+All eight crates from the plan exist as empty libs under `crates/`, with the binary in `kc-cli` named `kc`.
+Shared version, edition (2024) and license come from `[workspace.package]`. Merge crates later if one stays
+trivially small.

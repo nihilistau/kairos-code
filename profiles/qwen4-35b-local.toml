@@ -1,0 +1,23 @@
+# Local Qwen4-35B-A3B on llama-server (launch lines in docs/model-notes.md).
+# The server running now is the 128k / q8 KV config; switch `context` to 262144 for the 256k / q4 launch.
+name = "qwen4-35b-local"
+backend = "openai-compat"
+base_url = "http://127.0.0.1:8080"
+model = "qwen4-35b"           # llama-server --alias
+context = 131072
+quirks = [
+  "Thinking with no budget spends the whole output on reasoning for a big task (0/75 at 32k max_tokens).",
+  "Decode drops from ~36 tok/s at short context to ~23 tok/s past ~30k tokens of history (llama-server log, cc-staged run).",
+  "MTP speculative decoding is slower on the RTX 2060; leave it off.",
+]
+
+[reasoning]
+thinking = false              # think in planning turns, act in execution turns; per-request overrides come in M1
+budget = 16000                # with thinking on and no cap, the benchmark ran out of its 32k output every time
+
+[sampler]                     # what the test-project one-shot arm used; Qwen's recommended top_p / top_k
+temperature = 0.6
+top_p = 0.95
+top_k = 20
+min_p = 0.0
+max_tokens = 32000

@@ -1,0 +1,18 @@
+# OpenRouter: z-ai/glm-5.3, one of the test-project benchmark models.
+name = "openrouter-glm-5.3"
+backend = "openai-compat"
+base_url = "https://openrouter.ai/api/v1"
+model = "z-ai/glm-5.3"
+context = 1048576               # OpenRouter /models, 2026-12-07
+
+[key]
+env = "OPENROUTER_API_KEY"
+file = 'D:\Files\Projects\test-project\openrouter.txt'
+
+[reasoning]
+thinking = true    # think16k result still pending in the benchmark
+budget = 16000
+
+[sampler]
+temperature = 0.6
+max_tokens = 64000

@@ -1,0 +1,18 @@
+# OpenRouter: qwen/qwen4-35b-a3b, one of the test-project benchmark models.
+name = "openrouter-qwen4-35b-a3b"
+backend = "openai-compat"
+base_url = "https://openrouter.ai/api/v1"
+model = "qwen/qwen4-35b-a3b"
+context = 1048576               # OpenRouter /models, 2026-12-07
+
+[key]
+env = "OPENROUTER_API_KEY"
+file = 'D:\Files\Projects\test-project\openrouter.txt'
+
+[reasoning]
+thinking = true    # benchmark: think16k 75/75, no-think 0/75
+budget = 16000
+
+[sampler]
+temperature = 0.6
+max_tokens = 64000
