@@ -158,4 +158,16 @@
   Their "reports" were their last half-sentence ("(no report)", "let me diagnose:"), so the orchestrator redid
   the finishing work itself; the score is mostly GLM's. Fix: a subagent that stops on a budget gets one more
   tool-free request for a handover (done, checked, left, next), and the orchestrator note says to leave
-  `max_turns` alone unless a piece is small. Rerun of this arm pending.
+  `max_turns` alone unless a piece is small.
+- Reruns, one fix each (GLM-5.3 orchestrator, Qwen4 workers, both OpenRouter, `--max-spend 3`):
+
+  | Run | Fix in | Score | Wall | Spend | What the workers did |
+  |---|---|---|---|---|---|
+  | 1 | — | 75/75 | 1613 s | $0.35 | all three out of turns, half-sentence reports |
+  | 2 | handover report | 0/75 | 630 s | $0.54 | 21k reasoning tokens then empty answers, taken as done; orchestrator out of turns |
+  | 3 | empty turn is not the end | 74/75 | 1853 s | $0.24 | implementer still empty after two nudges; tests and review fine |
+  | 4 | reasoning backstop at 1.5x budget | 75/75 | 837 s | $0.59 | both reported properly |
+
+  OpenRouter's Qwen4 doesn't keep to `reasoning.max_tokens`: 16k ran to 21-29k and ended with no content. The
+  stream is now cut at 1.5x the budget and re-asked with thinking off, as already done for backends with no cap.
+  One run each, so the spread between runs is not known yet.
