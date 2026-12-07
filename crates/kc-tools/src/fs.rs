@@ -74,7 +74,8 @@ impl Tool for Write {
         "write"
     }
     fn description(&self) -> &str {
-        "Create or overwrite a file with the given content. Parent folders are created."
+        "Create a file, or replace a whole file, with the given content. Parent folders are created. To \
+         change part of an existing file use edit: write replaces everything in it."
     }
     fn schema(&self) -> Value {
         json!({"type": "object", "properties": {
@@ -90,15 +91,53 @@ impl Tool for Write {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        let existed = path.exists();
+        let old = std::fs::read(&path).ok();
+        let lines = content.lines().count();
+        // A rewrite that drops most of a file is usually a mistake (the model meant to edit part of it):
+        // keep the old version where the model can get it back.
+        let backup = match &old {
+            Some(o) => {
+                let was = String::from_utf8_lossy(o).lines().count();
+                if was > 20 && lines * 2 < was {
+                    Some((was, keep_backup(&path, o)?))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
         std::fs::write(&path, content).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(format!(
-            "{} {} ({} lines)",
-            if existed { "overwrote" } else { "created" },
-            path.display(),
-            content.lines().count()
-        ))
+        Ok(match (&old, backup) {
+            (None, _) => format!("created {} ({lines} lines)", path.display()),
+            (Some(o), None) => format!(
+                "overwrote {} ({lines} lines, was {})",
+                path.display(),
+                String::from_utf8_lossy(o).lines().count()
+            ),
+            (Some(_), Some((was, b))) => format!(
+                "overwrote {} ({lines} lines, was {was}). The old version is at {} if that wasn't meant; \
+                 use edit to change part of a file.",
+                path.display(),
+                b.display()
+            ),
+        })
     }
+}
+
+/// A copy of `old` (the file at `path` before a rewrite) in the temp folder.
+fn keep_backup(path: &std::path::Path, old: &[u8]) -> Result<std::path::PathBuf, String> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join("kc-backups");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let b = dir.join(format!(
+        "{}-{}-{name}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&b, old).map_err(|e| format!("{}: {e}", b.display()))?;
+    Ok(b)
 }
 
 pub struct Edit;
@@ -175,6 +214,34 @@ impl Tool for Edit {
 mod tests {
     use super::*;
     use crate::Ctx;
+
+    #[test]
+    fn a_rewrite_that_drops_most_of_a_file_keeps_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::new(dir.path());
+        let long: String = (0..40).map(|i| format!("line {i}\n")).collect();
+        let w = |content: &str| {
+            Write
+                .run(&json!({"path": "notes.md", "content": content}), &ctx)
+                .unwrap()
+        };
+        assert!(w(&long).starts_with("created"));
+        let r = w(&format!("{long}more\n"));
+        assert!(r.contains("(41 lines, was 40)"), "{r}");
+        let r = w("short\n");
+        assert!(
+            r.contains("was 41") && r.contains("old version is at"),
+            "{r}"
+        );
+        let backup = r
+            .split("old version is at ")
+            .nth(1)
+            .and_then(|s| s.split(" if that").next())
+            .unwrap();
+        let kept = std::fs::read_to_string(backup).unwrap();
+        assert!(kept.starts_with("line 0\n") && kept.ends_with("more\n"));
+        let _ = std::fs::remove_file(backup);
+    }
 
     #[test]
     fn write_read_edit() {

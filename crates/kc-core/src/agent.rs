@@ -218,6 +218,11 @@ pub struct Totals {
     pub repeats: u32,
     pub cache_warnings: u32,
     pub compactions: u32,
+    /// Requests a tool made to another model of its own (the vision profile behind `desktop_look`,
+    /// `image_look`, a render's `question`). Their tokens and cost are the run's too.
+    pub vision_requests: u32,
+    pub vision_prompt_tokens: u64,
+    pub vision_completion_tokens: u64,
     pub cost: f64,
     pub wall_s: f64,
 }
@@ -239,7 +244,18 @@ impl Totals {
         self.repeats += o.repeats;
         self.cache_warnings += o.cache_warnings;
         self.compactions += o.compactions;
+        self.vision_requests += o.vision_requests;
+        self.vision_prompt_tokens += o.vision_prompt_tokens;
+        self.vision_completion_tokens += o.vision_completion_tokens;
         self.cost += o.cost;
+    }
+
+    /// Requests tools made to another model (see [`kc_tools::SideUsage`]).
+    pub fn add_side(&mut self, s: kc_tools::SideSpend) {
+        self.vision_requests += s.requests;
+        self.vision_prompt_tokens += s.prompt_tokens;
+        self.vision_completion_tokens += s.completion_tokens;
+        self.cost += s.cost;
     }
 }
 
@@ -1122,12 +1138,32 @@ impl Agent {
             json!({"tool": name, "summary": summary, "ok": ok, "ms": ms, "chars": text.len(),
                    "output": kc_tools::clip(&text, 2000)}),
         );
+        self.take_side_usage();
         on(Event::ToolEnd {
             name: name.into(),
             ok,
             preview: kc_tools::clip(&text, 2000),
         });
         self.note_repeat(name, args, text)
+    }
+
+    /// What a tool asked another model for since the last check (the vision profile behind
+    /// `desktop_look`, `image_look`, a render's `question`) goes into this agent's totals, so the run's
+    /// tokens and cost include it.
+    fn take_side_usage(&mut self) {
+        let side = self.ctx.side.take();
+        if side.requests == 0 {
+            return;
+        }
+        self.totals.add_side(side);
+        if let Some(s) = &self.spend {
+            s.add(side.cost);
+        }
+        self.log.write(
+            "vision",
+            json!({"requests": side.requests, "prompt_tokens": side.prompt_tokens,
+                   "completion_tokens": side.completion_tokens, "cost": side.cost}),
+        );
     }
 
     /// Small models can circle through the same searches for dozens of turns. When a call returns exactly
@@ -1297,5 +1333,46 @@ mod tests {
         assert!(prompt.contains("/home/user/proj"));
         assert!(prompt.contains("Project instructions (from KAIROS.md)"));
         assert!(prompt.contains("Use tabs for indentation."));
+    }
+
+    /// What a tool asked the vision model for lands in the run's totals, and `add` carries it into the
+    /// orchestrator's numbers.
+    #[test]
+    fn vision_usage_counts_toward_the_totals() {
+        let t = Totals {
+            vision_requests: 2,
+            vision_prompt_tokens: 700,
+            vision_completion_tokens: 60,
+            cost: 0.0025,
+            ..Totals::default()
+        };
+        let mut all = Totals::default();
+        all.add(&t);
+        assert_eq!(
+            (
+                all.vision_requests,
+                all.vision_prompt_tokens,
+                all.vision_completion_tokens
+            ),
+            (2, 700, 60)
+        );
+        assert!((all.cost - 0.0025).abs() < 1e-9);
+
+        // Each side request is counted once, however many tool calls follow it.
+        let side = kc_tools::SideUsage::default();
+        side.record(381, 40, 0.0);
+        side.record(418, 55, 0.0015);
+        let mut run = Totals::default();
+        run.add_side(side.take());
+        run.add_side(side.take());
+        assert_eq!(
+            (
+                run.vision_requests,
+                run.vision_prompt_tokens,
+                run.vision_completion_tokens
+            ),
+            (2, 799, 95)
+        );
+        assert!((run.cost - 0.0015).abs() < 1e-9);
     }
 }

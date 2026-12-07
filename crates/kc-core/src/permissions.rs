@@ -246,7 +246,11 @@ fn expand_home(p: &str) -> String {
 fn command_matches(pattern: &str, command: &str) -> bool {
     let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let cmd = words(command);
-    match pattern.strip_suffix(":*") {
+    // `cargo:*` is the documented form; `cargo *` is what people (and models) write, so it means the same.
+    match pattern
+        .strip_suffix(":*")
+        .or_else(|| pattern.strip_suffix(" *"))
+    {
         Some(prefix) => {
             let prefix = words(prefix);
             cmd == prefix || cmd.starts_with(&format!("{prefix} "))
@@ -594,6 +598,24 @@ mod tests {
         );
         assert_eq!(
             v(&p, "shell", json!({"command": "cargo testx"})),
+            Verdict::Ask
+        );
+        // `cargo *` is read as `cargo:*`.
+        let star = policy(Mode::Default, &["Shell(cargo *)"], &[], &[]);
+        assert_eq!(
+            v(
+                &star,
+                "shell",
+                json!({"command": "cargo clippy -- -D warnings"})
+            ),
+            Verdict::Allow
+        );
+        assert_eq!(
+            v(&star, "shell", json!({"command": "cargo"})),
+            Verdict::Allow
+        );
+        assert_eq!(
+            v(&star, "shell", json!({"command": "cargox build"})),
             Verdict::Ask
         );
         assert_eq!(

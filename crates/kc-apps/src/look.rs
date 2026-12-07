@@ -10,8 +10,15 @@ use std::sync::Arc;
 pub(crate) const NO_VISION: &str =
     "no vision model: start kc with --vision PROFILE (or a profile with vision = true)";
 
-/// Asks the vision model `question` about the image at `path`.
-pub(crate) fn ask(vision: &Vision, path: &Path, what: &str, question: &str) -> ToolResult {
+/// Asks the vision model `question` about the image at `path`, and reports what that request cost to the
+/// agent's totals.
+pub(crate) fn ask(
+    vision: &Vision,
+    path: &Path,
+    what: &str,
+    question: &str,
+    ctx: &Ctx,
+) -> ToolResult {
     let bytes = std::fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
     let (png, w, h) = kc_desktop::fit_png(&bytes, MAX_SIDE)?;
     let prompt = format!(
@@ -19,11 +26,17 @@ pub(crate) fn ask(vision: &Vision, path: &Path, what: &str, question: &str) -> T
          exactly and briefly: describe what is actually visible (objects, colours, positions, text as \
          written), and say plainly if something it expects is missing or looks wrong.\n\nQuestion: {question}"
     );
-    let (answer, tokens) = vision.ask(prompt, &png)?;
+    let (answer, usage) = vision.ask(prompt, &png)?;
+    ctx.side.record(
+        usage.prompt_tokens,
+        usage.completion_tokens,
+        usage.cost.unwrap_or(0.0),
+    );
     Ok(format!(
-        "[{} via {}, {w}x{h}, {tokens} prompt tokens]\n{answer}",
+        "[{} via {}, {w}x{h}, {} prompt tokens]\n{answer}",
         path.display(),
-        vision.name
+        vision.name,
+        usage.prompt_tokens
     ))
 }
 
@@ -55,6 +68,6 @@ impl Tool for Look {
         let vision = self.vision.as_deref().ok_or(NO_VISION)?;
         let path = resolve(&ctx.root, args["path"].as_str().ok_or("path is required")?);
         let question = args["question"].as_str().ok_or("question is required")?;
-        ask(vision, &path, "an image file", question)
+        ask(vision, &path, "an image file", question, ctx)
     }
 }
