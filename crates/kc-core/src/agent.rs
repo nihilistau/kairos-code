@@ -419,6 +419,13 @@ impl Agent {
         self.slots = Some(slots);
     }
 
+    /// This agent is done with the shared slot: its KV is dropped rather than parked.
+    pub async fn leave_slot(&self) {
+        if let Some(s) = &self.slots {
+            s.retire(&self.id).await;
+        }
+    }
+
     pub fn add_async_tool(&mut self, t: Arc<dyn AsyncTool>) {
         self.async_tools.push(t);
     }
@@ -1253,7 +1260,7 @@ mod tests {
     #[test]
     fn system_prompt_without_instructions() {
         let ctx = Ctx::new("/tmp/project");
-        let prompt = system_prompt(&ctx, None);
+        let prompt = system_prompt(&ctx, None, None);
         assert!(prompt.contains("Kairos Code"));
         assert!(prompt.contains("/tmp/project"));
         assert!(prompt.contains("todo list"));
@@ -1267,7 +1274,7 @@ mod tests {
             file: "KAIROS.md".into(),
             text: "Use tabs for indentation.".into(),
         };
-        let prompt = system_prompt(&ctx, Some(&inst));
+        let prompt = system_prompt(&ctx, Some(&inst), None);
         assert!(prompt.contains("Kairos Code"));
         assert!(prompt.contains("/home/user/proj"));
         assert!(prompt.contains("Project instructions (from KAIROS.md)"));

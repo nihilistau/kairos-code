@@ -19,6 +19,8 @@ struct State {
     owner: Option<String>,
     /// Agents whose KV is saved to a file.
     parked: HashSet<String>,
+    /// Agents that have finished: their KV is never needed again, so it isn't saved.
+    retired: HashSet<String>,
     parking: bool,
     stats: SwapStats,
 }
@@ -28,6 +30,8 @@ struct State {
 pub struct SwapStats {
     pub handovers: u32,
     pub saves: u32,
+    /// Handovers from a finished agent, whose KV was dropped instead of saved.
+    pub skipped: u32,
     pub restores: u32,
     pub save_ms: f64,
     pub restore_ms: f64,
@@ -82,6 +86,11 @@ impl SlotManager {
         g.stats.handovers += 1;
         if let Some(prev) = g.owner.clone()
             && g.parking
+            && g.retired.contains(&prev)
+        {
+            g.stats.skipped += 1;
+        } else if let Some(prev) = g.owner.clone()
+            && g.parking
         {
             match backend
                 .slot_action(0, SlotAction::Save, &self.file(&prev))
@@ -115,6 +124,13 @@ impl SlotManager {
         }
         g.owner = Some(who.to_owned());
         SlotGuard { _g: g, cold }
+    }
+
+    /// `who` has finished: its KV won't be restored, so the next handover drops it instead of saving it.
+    pub async fn retire(&self, who: &str) {
+        let mut g = self.state.lock().await;
+        g.parked.remove(who);
+        g.retired.insert(who.to_owned());
     }
 
     pub async fn stats(&self) -> SwapStats {

@@ -210,6 +210,35 @@ async fn slot_handovers_park_and_restore() {
 }
 
 #[tokio::test]
+async fn a_finished_agent_is_not_parked() {
+    let ok = |key: &str| format!("{{\"timings\": {{\"{key}\": 7.0}}}}");
+    let (url, seen) = serve(vec![
+        ok("save_ms"),    // A -> B: save A
+        ok("restore_ms"), // B (finished) -> A: no save, restore A
+    ])
+    .await;
+    let backend = Backend::from_profile(&profile(&url)).unwrap();
+    let reg = SlotRegistry::new("t3", true);
+    let m = reg.for_backend(&backend).unwrap();
+    drop(m.acquire("A", &backend).await);
+    drop(m.acquire("B", &backend).await);
+    m.retire("B").await;
+    assert!(!m.acquire("A", &backend).await.cold, "A restored");
+    let files: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|b| b["filename"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(files, ["kc-t3-A.bin", "kc-t3-A.bin"]);
+    let st = m.stats().await;
+    assert_eq!(
+        (st.handovers, st.saves, st.restores, st.skipped),
+        (3, 1, 1, 1)
+    );
+}
+
+#[tokio::test]
 async fn parking_turns_off_when_the_server_cannot_save() {
     let (url, _) = common::serve_status(vec![(
         501,

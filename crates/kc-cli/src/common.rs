@@ -248,13 +248,14 @@ impl TeamHandle {
         for m in self.slots.all() {
             let st = m.stats().await;
             s.push_str(&format!(
-                " | slot {}: {} handovers, {} saves ({:.0} ms), {} restores ({:.0} ms){}",
+                " | slot {}: {} handovers, {} saves ({:.0} ms), {} restores ({:.0} ms), {} dropped{}",
                 m.server,
                 st.handovers,
                 st.saves,
                 st.save_ms,
                 st.restores,
                 st.restore_ms,
+                st.skipped,
                 if m.parking().await {
                     ""
                 } else {

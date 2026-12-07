@@ -265,6 +265,7 @@ impl Team {
             {
                 agent.wrap_up(HANDOVER_PROMPT, &mut on, &cancel).await;
             }
+            agent.leave_slot().await;
             let (text, stop) = match res {
                 Ok(stop) => {
                     let text = agent

@@ -56,7 +56,13 @@ pub struct EvalArgs {
     /// Number of hidden tests, for the percentage (test_hidden.py has 75, some parametrised).
     #[arg(long, default_value_t = 75)]
     pub hidden_total: u32,
+    /// Number of edge-case tests (scoring/test_edge.py, scored apart when present), for the percentage.
+    #[arg(long, default_value_t = EDGE_TOTAL)]
+    pub edge_total: u32,
 }
+
+/// Tests in test-project/scoring/test_edge.py, counting parametrised cases.
+const EDGE_TOTAL: u32 = 74;
 
 pub struct Score {
     pub passed: u32,
@@ -74,12 +80,17 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("{} not found (set --bench)", f.display()).into());
         }
     }
+    let edge = Some(bench.join("scoring/test_edge.py")).filter(|p| p.is_file());
     if let Some(dir) = &a.score_only {
         let s = score(dir, &hidden, a.hidden_total)?;
         println!(
             "{}/{} passed ({} failed, {} errors)",
             s.passed, s.total, s.failed, s.errors
         );
+        if let Some(e) = &edge {
+            let s = score(dir, e, a.edge_total)?;
+            println!("edge cases: {}/{} passed", s.passed, s.total);
+        }
         return Ok(());
     }
 
@@ -215,17 +226,44 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
         "kc-{} {}: {}/{} passed ({} failed, {} errors) in {:.0}s",
         arm, p.name, s.passed, s.total, s.failed, s.errors, wall
     );
+    let e = match &edge {
+        Some(e) => {
+            let e = score(&root, e, a.edge_total)?;
+            println!("edge cases: {}/{} passed", e.passed, e.total);
+            Some(e)
+        }
+        None => None,
+    };
     append_row(
-        &a.results, &stamp, &arm, &p, &s, wall, &totals, peeks, &stops, &root,
+        &a.results,
+        &stamp,
+        &arm,
+        &p,
+        &s,
+        e.as_ref(),
+        wall,
+        &totals,
+        peeks,
+        &stops,
+        &root,
     )?;
     Ok(())
 }
 
-/// Runs the hidden tests against `run`, the way test-project/scoring/score.py does.
+/// Runs a hidden test file against `run`, the way test-project/scoring/score.py does. The output goes to
+/// `_score.txt` for test_hidden.py and `_score_<name>.txt` for test_<name>.py.
 pub fn score(run: &Path, hidden: &Path, total: u32) -> Result<Score, Box<dyn std::error::Error>> {
     let td = tempfile::tempdir()?;
-    let test = td.path().join("test_hidden.py");
+    let file = hidden.file_name().ok_or("no test file name")?;
+    let test = td.path().join(file);
     std::fs::copy(hidden, &test)?;
+    let stem = hidden
+        .file_stem()
+        .map_or(String::new(), |s| s.to_string_lossy().into_owned());
+    let report = match stem.strip_prefix("test_") {
+        Some("hidden") | None => "_score.txt".to_owned(),
+        Some(name) => format!("_score_{name}.txt"),
+    };
     let child = Command::new("python")
         .args(["-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=line"])
         .arg(&test)
@@ -256,7 +294,7 @@ pub fn score(run: &Path, hidden: &Path, total: u32) -> Result<Score, Box<dyn std
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    std::fs::write(run.join("_score.txt"), &out)?;
+    std::fs::write(run.join(report), &out)?;
     let count = |word: &str| -> u32 {
         out.split([',', '\n', '='])
             .filter_map(|seg| {
@@ -283,6 +321,7 @@ fn append_row(
     arm: &str,
     p: &kc_config::profile::Profile,
     s: &Score,
+    edge: Option<&Score>,
     wall: f64,
     t: &Totals,
     peeks: usize,
@@ -301,7 +340,7 @@ fn append_row(
     if new {
         writeln!(
             f,
-            "when,arm,profile,model,passed,total,pct,wall_s,requests,prompt_tokens,cached_tokens,completion_tokens,reasoning_tokens,prefill_s,decode_s,tool_calls,tool_errors,refused,repairs,cache_warnings,peeked_hidden,cost,stops,run_dir"
+            "when,arm,profile,model,passed,total,pct,wall_s,requests,prompt_tokens,cached_tokens,completion_tokens,reasoning_tokens,prefill_s,decode_s,tool_calls,tool_errors,refused,repairs,cache_warnings,peeked_hidden,cost,stops,edge_passed,edge_total,run_dir"
         )?;
     }
     let pct = if s.total > 0 {
@@ -311,7 +350,7 @@ fn append_row(
     };
     writeln!(
         f,
-        "{when},kc-{arm},{},{},{},{},{pct:.1},{wall:.0},{},{},{},{},{},{:.0},{:.0},{},{},{},{},{},{peeks},{:.4},{},{}",
+        "{when},kc-{arm},{},{},{},{},{pct:.1},{wall:.0},{},{},{},{},{},{:.0},{:.0},{},{},{},{},{},{peeks},{:.4},{},{},{},{}",
         p.name,
         p.model,
         s.passed,
@@ -330,6 +369,8 @@ fn append_row(
         t.cache_warnings,
         t.cost,
         stops.join("/"),
+        edge.map_or(String::new(), |e| e.passed.to_string()),
+        edge.map_or(String::new(), |e| e.total.to_string()),
         run.display()
     )
 }
@@ -385,5 +426,11 @@ mod tests {
         .unwrap();
         let s = score(run.path(), &hidden, 2).unwrap();
         assert_eq!((s.passed, s.failed, s.total), (1, 1, 2));
+        assert!(run.path().join("_score.txt").is_file());
+        let edge = bench.path().join("test_edge.py");
+        std::fs::copy(&hidden, &edge).unwrap();
+        let s = score(run.path(), &edge, 0).unwrap();
+        assert_eq!((s.passed, s.total), (1, 2));
+        assert!(run.path().join("_score_edge.txt").is_file());
     }
 }
