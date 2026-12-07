@@ -553,7 +553,7 @@ impl Tool for Capture {
             let vision = self.vision.as_deref().ok_or(NO_VISION)?;
             let what = format!("a frame of the Godot project {}", project.display());
             text.push_str("\n\n");
-            text.push_str(&ask(vision, &output, &what, q)?);
+            text.push_str(&ask(vision, &output, &what, q, ctx)?);
         }
         Ok(text)
     }

@@ -9,6 +9,7 @@
 //! Every tool is checked per app: `Screen(app)` to look, `Desktop(app)` to act (see kc-core's
 //! permissions). The UI Automation objects live on one worker thread; tools send it jobs.
 
+use kc_providers::Usage;
 use kc_tools::Tool;
 use std::sync::Arc;
 
@@ -26,9 +27,10 @@ pub struct Vision {
 }
 
 impl Vision {
-    /// Asks the model `prompt` about one PNG. Returns its answer and the request's prompt tokens. Blocks on
-    /// the async runtime, so call it from a tool (tools run on blocking threads).
-    pub fn ask(&self, prompt: String, png: &[u8]) -> Result<(String, u64), String> {
+    /// Asks the model `prompt` about one PNG. Returns its answer and what the request cost, so the tool
+    /// can report it to the agent's totals (see `kc_tools::SideUsage`). Blocks on the async runtime, so
+    /// call it from a tool (tools run on blocking threads).
+    pub fn ask(&self, prompt: String, png: &[u8]) -> Result<(String, Usage), String> {
         use base64::Engine as _;
         use kc_providers::{ChatRequest, Image, Message, ReasoningControl};
         let mut msg = Message::user(prompt);
@@ -53,7 +55,7 @@ impl Vision {
         if answer.is_empty() {
             return Err(format!("vision model {} gave no answer", self.name));
         }
-        Ok((answer.to_owned(), done.usage.prompt_tokens))
+        Ok((answer.to_owned(), done.usage))
     }
 }
 

@@ -261,7 +261,7 @@ pub fn summary(stop: StopReason, t: &Totals) -> String {
         0.0
     };
     format!(
-        "stop: {stop:?} | {} requests | prompt {} ({hit:.0}% cached) | out {} | prefill {:.0}s decode {:.0}s | tools {} ({} errors, {} refused, {} repeats) | repairs {} | cache warnings {} | {:.0}s{}",
+        "stop: {stop:?} | {} requests | prompt {} ({hit:.0}% cached) | out {} | prefill {:.0}s decode {:.0}s | tools {} ({} errors, {} refused, {} repeats) | repairs {} | cache warnings {} | {:.0}s{}{}",
         t.requests,
         t.prompt_tokens,
         t.completion_tokens,
@@ -274,6 +274,14 @@ pub fn summary(stop: StopReason, t: &Totals) -> String {
         t.repairs,
         t.cache_warnings,
         t.wall_s,
+        if t.vision_requests > 0 {
+            format!(
+                " | vision {} requests ({} in, {} out)",
+                t.vision_requests, t.vision_prompt_tokens, t.vision_completion_tokens
+            )
+        } else {
+            String::new()
+        },
         if t.cost > 0.0 {
             format!(" | ${:.4}", t.cost)
         } else {

@@ -90,5 +90,5 @@ running log: what was done, what was measured, what's next.
   It exposes `/v1/chat/completions` and Anthropic-style `/v1/messages`.
 - Benchmark project and results: `D:\Files\Projects\test-project`.
 - Kairos (Python harness, the eventual client): `D:\Files\Projects\Kairos`.
-- OpenRouter key: `D:\Files\Projects\test-project\openrouter.txt` — read at runtime, never copied into
+- OpenRouter key: `~/.kairos-code/keys/openrouter.txt` (or `OPENROUTER_API_KEY`) — read at runtime, never copied into
   this repo, logs or commits.

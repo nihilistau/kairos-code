@@ -9,6 +9,21 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+## 0.0.9 — 2026-12-08 — M8 polish
+- The shipped profiles are built into `kc`, so an installed copy runs without a checkout; files on disk still
+  win. `kc profiles` (and `--json`) lists them with where each came from and whether its key is found.
+- `kc update` says whether a newer release is tagged.
+- `kc dashboard` builds `eval/dashboard.html` from the eval results; `kc eval` rebuilds it after each run.
+- `install.ps1` and `install.sh` build and install `kc` into `~/.kairos-code/bin` (or a prefix you give).
+- Run totals and the stop line count vision requests made by tools, and the spend cap includes them.
+- Permission rules: `Shell(cargo *)` means the same as `Shell(cargo:*)`; a pipeline's output filters
+  (`Select-Object -Last N`, `head`, `tail`, `wc`, `Out-String`) need no rule of their own.
+- `write` reports the old and new line counts, and keeps a copy when a rewrite drops most of a file.
+- A key file path in a profile can start with `~`. The OpenRouter profiles read
+  `~/.kairos-code/keys/openrouter.txt` (or `OPENROUTER_API_KEY`), so they work on any machine.
+- `kc ask` takes the profile as `-P`, like the other commands (`-p` still works).
+- Docs: `docs/profiles.md` and `docs/api.md` (the `kc serve` HTTP API and `kc mcp`).
+
 ## 0.0.8 — 2026-12-08 — M7 Blender and Godot
 - `--apps` (in `kc run`, the TUI and `kc serve`) gives the agent Blender and Godot, whichever is installed
   (found through `KC_BLENDER` / `KC_GODOT`, `PATH`, or `Program Files`):

@@ -130,8 +130,10 @@ impl Policy {
             return Decision::new(Verdict::Ask, format!("{r} needs approval ({})", r.source));
         }
         if access == Access::Exec && parts.len() > 1 {
-            // Every part of a compound command needs its own allow rule.
-            let rules: Vec<&Rule> = parts
+            // Every part of a compound command needs its own allow rule, except a filter that only trims
+            // output (`| Select-Object -Last 40`).
+            let needed: Vec<&String> = parts.iter().filter(|p| !output_filter(p)).collect();
+            let rules: Vec<&Rule> = needed
                 .iter()
                 .filter_map(|part| {
                     self.settings.allow.iter().find(|r| {
@@ -142,7 +144,7 @@ impl Policy {
                     })
                 })
                 .collect();
-            if rules.len() == parts.len() {
+            if !needed.is_empty() && rules.len() == needed.len() {
                 let list = rules
                     .iter()
                     .map(ToString::to_string)
@@ -246,12 +248,52 @@ fn expand_home(p: &str) -> String {
 fn command_matches(pattern: &str, command: &str) -> bool {
     let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let cmd = words(command);
-    match pattern.strip_suffix(":*") {
+    // `cargo:*` is the documented form; `cargo *` is what people (and models) write, so it means the same.
+    match pattern
+        .strip_suffix(":*")
+        .or_else(|| pattern.strip_suffix(" *"))
+    {
         Some(prefix) => {
             let prefix = words(prefix);
             cmd == prefix || cmd.starts_with(&format!("{prefix} "))
         }
         None => cmd == words(pattern),
+    }
+}
+
+/// A pipeline stage that can only shorten what flows through it, so it needs no rule of its own:
+/// `Select-Object -First/-Last/-Skip N`, `Out-String`, `head`/`tail` with a count, `wc`. Anything with a
+/// script block, a redirection or other arguments is not one (PowerShell runs script blocks given to
+/// `Sort-Object` or a calculated property, and `sort -o` writes a file).
+fn output_filter(part: &str) -> bool {
+    if part.contains(['{', '}', '>', '<', '$', '(', '`']) {
+        return false;
+    }
+    let words: Vec<String> = part.split_whitespace().map(str::to_lowercase).collect();
+    let Some((cmd, args)) = words.split_first() else {
+        return false;
+    };
+    let number = |s: &String| s.trim_start_matches('-').parse::<u64>().is_ok();
+    match cmd.as_str() {
+        "select-object" | "select" => {
+            !args.is_empty()
+                && args.chunks(2).all(|c| {
+                    c.len() == 2
+                        && matches!(c[0].as_str(), "-first" | "-last" | "-skip")
+                        && number(&c[1])
+                })
+        }
+        "out-string" => args.is_empty(),
+        "head" | "tail" => match args {
+            [] => true,
+            [n] => number(n),
+            [flag, n] => flag == "-n" && number(n),
+            _ => false,
+        },
+        "wc" => args
+            .iter()
+            .all(|a| matches!(a.as_str(), "-l" | "-w" | "-c")),
+        _ => false,
     }
 }
 
@@ -594,6 +636,41 @@ mod tests {
         );
         assert_eq!(
             v(&p, "shell", json!({"command": "cargo testx"})),
+            Verdict::Ask
+        );
+        // Trimming the output needs no rule of its own; running code in the pipeline does.
+        let ok = |cmd: &str| v(&p, "shell", json!({"command": cmd}));
+        assert_eq!(
+            ok("cargo test -q 2>&1 | Select-Object -Last 40"),
+            Verdict::Allow
+        );
+        assert_eq!(ok("cargo test | tail -n 30 | wc -l"), Verdict::Allow);
+        assert_eq!(
+            ok("cargo test | Select-Object @{n='x';e={Remove-Item a}}"),
+            Verdict::Ask
+        );
+        assert_eq!(
+            ok("cargo test | Sort-Object { Remove-Item a }"),
+            Verdict::Ask
+        );
+        assert_eq!(ok("cargo test | tail -n 5 > out.txt"), Verdict::Ask);
+        assert_eq!(ok("Select-Object -First 1"), Verdict::Ask);
+        // `cargo *` is read as `cargo:*`.
+        let star = policy(Mode::Default, &["Shell(cargo *)"], &[], &[]);
+        assert_eq!(
+            v(
+                &star,
+                "shell",
+                json!({"command": "cargo clippy -- -D warnings"})
+            ),
+            Verdict::Allow
+        );
+        assert_eq!(
+            v(&star, "shell", json!({"command": "cargo"})),
+            Verdict::Allow
+        );
+        assert_eq!(
+            v(&star, "shell", json!({"command": "cargox build"})),
             Verdict::Ask
         );
         assert_eq!(

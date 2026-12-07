@@ -247,6 +247,14 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
         &stops,
         &root,
     )?;
+    // The dashboard sits next to the results table and follows it.
+    let page = a.results.with_file_name("dashboard.html");
+    if let Err(e) = crate::dashboard::dashboard(crate::dashboard::DashboardArgs {
+        results: a.results.clone(),
+        out: page,
+    }) {
+        eprintln!("warning: dashboard not rebuilt: {e}");
+    }
     Ok(())
 }
 
@@ -375,7 +383,7 @@ fn append_row(
     )
 }
 
-fn timestamp() -> String {
+pub(crate) fn timestamp() -> String {
     // Local time without a date crate: ask the OS once.
     let out = if cfg!(windows) {
         Command::new("powershell")

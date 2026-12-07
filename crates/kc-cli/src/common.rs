@@ -93,10 +93,7 @@ impl DesktopArgs {
 
     fn vision(&self, main: &Profile) -> Option<kc_desktop::Vision> {
         let profile = match self.vision.as_deref() {
-            Some(name) => match profile::find(name)
-                .map_err(|e| e.to_string())
-                .and_then(|path| Profile::load(&path).map_err(|e| e.to_string()))
-            {
+            Some(name) => match profile::named(name) {
                 Ok(p) => Some(p),
                 Err(e) => {
                     eprintln!("warning: vision profile {name}: {e}");
@@ -148,7 +145,7 @@ pub struct ModelArgs {
 
 impl ModelArgs {
     pub fn load(&self) -> Result<(Profile, Backend), Box<dyn std::error::Error>> {
-        let p = Profile::load(&profile::find(&self.profile)?)?;
+        let p = profile::named(&self.profile)?;
         let b = Backend::from_profile(&p)?;
         Ok((p, b))
     }
@@ -416,7 +413,7 @@ impl TeamArgs {
         };
         let spec = |name: &str| -> Result<RoleSpec, Box<dyn std::error::Error>> {
             Ok(RoleSpec {
-                profile: Profile::load(&profile::find(name)?)?,
+                profile: profile::named(name)?,
                 max_turns: self.worker_turns,
                 max_total_tokens: None,
                 wall: self

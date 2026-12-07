@@ -327,3 +327,39 @@
 - Not done: a live socket into a running Blender or Godot editor (the plan's optional part); the local model
   hasn't run the tasks (llama-server is off); vision tokens still aren't in the run totals.
 - Released as 0.0.8. Next: M8 (polish).
+
+## 2026-12-08 — M8 polish
+- Packaging: the six shipped profiles are compiled into `kc` (files on disk still win); `kc profiles` (and
+  `--json`) shows each with its origin and whether its key resolves; `kc update` reads the repo's tags with
+  `git ls-remote` (the repo is private, so it uses git's own credentials). `install.ps1` built and installed
+  into a scratch prefix in 1m50s and the installed `kc` ran from there; `install.sh` did the same under WSL.
+- `kc dashboard` / `eval/dashboard.html`: score and wall-time charts per arm with hover readouts, arm filter,
+  summary tiles and the full table; checked in the browser with no console errors. `kc eval` rebuilds it.
+- Docs: `docs/profiles.md` (where kc looks, every field, adding one) and `docs/api.md` (`kc serve` and
+  `kc mcp`), checked against the code.
+- Vision accounting: tools' vision calls now reach the run totals, spend cap and log. A Blender round's stop
+  line showed `vision 2 requests (1307 in, 206 out)`, total $0.0013.
+- Dogfood: three `kc run` sessions on this repo (`-P openrouter-qwen4-35b-a3b`), asked to add the vision
+  totals and then `kc profiles --json`. What broke, and what changed:
+  - Runs are exploration-heavy: runs 1 and 3 hit the 60-request cap, most of it reading; run 1 stopped
+    mid-change. The code it did write was close (run 3's `--json` is merged, with one test rewritten).
+  - `Shell(cargo *)` was written as a rule and didn't match: it now means `Shell(cargo:*)`.
+  - `cargo test | Select-Object -Last 40` asked though cargo was allowed: output filters in a pipeline now
+    pass with the rest of the command.
+  - It replaced `docs/decisions.md` with a few paragraphs via `write` (restored from git): `write` now keeps a
+    copy of a file it mostly drops and points at `edit`.
+  - It summed vision usage cumulatively, counting requests twice; the fix drains the counter instead.
+  - It wrote a test that sets an environment variable with `unsafe` while other tests read the environment;
+    rewritten to use a temp key file.
+  - It edited the eval CSV's columns, which other tools read (reverted), and left a scratch note in a crate
+    (removed). Reviewing every diff is still needed.
+  - On Windows, `kc` run from `target\debug` can't rebuild itself (the exe is locked): dogfood from an
+    installed copy.
+  - `eval::tests::scores_a_python_run` failed once under load and passed on reruns; watching it.
+- Not done: the done-when (a fresh machine installs and passes `kc eval` with a local model from the README
+  alone) isn't checked. llama-server is off on this machine, the README comes with 0.1, and the eval tasks
+  live in a separate benchmark folder (test-project) that isn't in this repo.
+- The OpenRouter profiles named a key file on this machine; they now read `~/.kairos-code/keys/openrouter.txt`
+  (or `OPENROUTER_API_KEY`). One request through the new path: 0.9 s, $0.00001. `kc ask` now takes `-P`
+  like the other commands.
+- Released as 0.0.9. Next: 0.1.0 (READMEs, the fresh-machine check).

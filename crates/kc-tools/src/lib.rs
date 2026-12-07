@@ -43,6 +43,41 @@ pub struct Ctx {
     pub shell: ShellKind,
     pub default_timeout: Duration,
     pub todos: Arc<Mutex<Vec<todo::Item>>>,
+    /// What a tool asked another model for (`image_look`, `desktop_look`, a render's `question`).
+    pub side: Arc<SideUsage>,
+}
+
+/// Requests a tool made to a model of its own, which the agent's own request accounting never sees:
+/// the vision model behind `desktop_look`, `blender_render` / `godot_capture`'s `question` and
+/// `image_look`. A tool reports what its request cost; the agent folds it into the run's totals.
+#[derive(Debug, Default)]
+pub struct SideUsage(Mutex<SideSpend>);
+
+/// What side requests used since the agent last took the count.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct SideSpend {
+    pub requests: u32,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    /// Dollars, where the backend reports a price.
+    pub cost: f64,
+}
+
+impl SideUsage {
+    /// One request of `prompt` and `completion` tokens, costing `cost` dollars (0 when the backend
+    /// doesn't report a price).
+    pub fn record(&self, prompt: u64, completion: u64, cost: f64) {
+        let mut s = self.0.lock().expect("side usage lock");
+        s.requests += 1;
+        s.prompt_tokens += prompt;
+        s.completion_tokens += completion;
+        s.cost += cost;
+    }
+
+    /// What was recorded since the last `take`, leaving the count at zero, so each request is counted once.
+    pub fn take(&self) -> SideSpend {
+        std::mem::take(&mut *self.0.lock().expect("side usage lock"))
+    }
 }
 
 impl Ctx {
@@ -52,6 +87,7 @@ impl Ctx {
             shell: ShellKind::default_for_os(),
             default_timeout: Duration::from_secs(120),
             todos: Arc::default(),
+            side: Arc::default(),
         }
     }
 

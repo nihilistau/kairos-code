@@ -113,11 +113,25 @@ impl KeySource {
         let Some(path) = &self.file else {
             return Err(ProfileError::NoKey(self.env.clone().unwrap_or_default()));
         };
-        let text = std::fs::read_to_string(path).map_err(|source| ProfileError::Io {
+        let path = expand_home(path);
+        let text = std::fs::read_to_string(&path).map_err(|source| ProfileError::Io {
             path: path.clone(),
             source,
         })?;
         Ok(key_in_text(&text).unwrap_or_else(|| text.trim()).to_owned())
+    }
+}
+
+/// `~/x` (or `~\x`) under the home folder; other paths as they are.
+fn expand_home(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    let rest = s.strip_prefix("~/").or_else(|| s.strip_prefix("~\\"));
+    match (
+        rest,
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")),
+    ) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => path.to_owned(),
     }
 }
 
@@ -159,9 +173,96 @@ impl Profile {
     }
 }
 
-/// Finds a profile by path or by name. Names are looked up as `<name>.toml` in `$KC_PROFILES`,
-/// `./profiles`, and `profiles/` next to the binary or up to three levels above it (so `target/release/kc`
-/// finds the repo's profiles).
+/// The repo's `profiles/`, compiled in, so a lone `kc` binary has them. A file of the same name on disk wins.
+pub const BUILT_IN: &[(&str, &str)] = &[
+    (
+        "openrouter-deepseek-v4.1-flash",
+        include_str!("../../../profiles/openrouter-deepseek-v4.1-flash.toml"),
+    ),
+    (
+        "openrouter-glm-5.3",
+        include_str!("../../../profiles/openrouter-glm-5.3.toml"),
+    ),
+    (
+        "openrouter-mimo-v2.6-pro",
+        include_str!("../../../profiles/openrouter-mimo-v2.6-pro.toml"),
+    ),
+    (
+        "openrouter-qwen4-35b-a3b",
+        include_str!("../../../profiles/openrouter-qwen4-35b-a3b.toml"),
+    ),
+    (
+        "qwen4-35b-local-anthropic",
+        include_str!("../../../profiles/qwen4-35b-local-anthropic.toml"),
+    ),
+    (
+        "qwen4-35b-local",
+        include_str!("../../../profiles/qwen4-35b-local.toml"),
+    ),
+];
+
+/// A profile by path or name: from disk when [`find`] finds it, else built in.
+pub fn named(name_or_path: &str) -> Result<Profile, ProfileError> {
+    match find(name_or_path) {
+        Ok(path) => Profile::load(&path),
+        Err(not_found) => {
+            let name = name_or_path.strip_suffix(".toml").unwrap_or(name_or_path);
+            match BUILT_IN.iter().find(|(n, _)| *n == name) {
+                Some((n, text)) => Profile::from_toml(text, Path::new(&format!("(built in) {n}"))),
+                None => Err(not_found),
+            }
+        }
+    }
+}
+
+/// Where a listed profile comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    File(PathBuf),
+    BuiltIn,
+}
+
+/// Every profile `named` can load, by name; the first found of a name wins, as in [`named`].
+pub fn list() -> Vec<(String, Origin, Result<Profile, ProfileError>)> {
+    let mut out: Vec<(String, Origin, Result<Profile, ProfileError>)> = Vec::new();
+    let seen = |out: &Vec<(String, Origin, Result<Profile, ProfileError>)>, n: &str| {
+        out.iter().any(|(m, _, _)| m == n)
+    };
+    for dir in search_dirs() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+            .collect();
+        paths.sort();
+        for p in paths {
+            let name = p
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            if !seen(&out, &name) {
+                let loaded = Profile::load(&p);
+                out.push((name, Origin::File(p), loaded));
+            }
+        }
+    }
+    for (name, text) in BUILT_IN {
+        if !seen(&out, name) {
+            let loaded = Profile::from_toml(text, Path::new(name));
+            out.push(((*name).to_owned(), Origin::BuiltIn, loaded));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Finds a profile file by path or by name. Names are looked up as `<name>.toml` in `$KC_PROFILES`,
+/// `./profiles`, `~/.kairos-code/profiles`, and `profiles/` next to the binary or up to three levels above
+/// it (so `target/release/kc` finds the repo's profiles). [`named`] falls back to the built-in ones.
 pub fn find(name_or_path: &str) -> Result<PathBuf, ProfileError> {
     let direct = Path::new(name_or_path);
     if direct.is_file() {
@@ -193,6 +294,9 @@ fn search_dirs() -> Vec<PathBuf> {
         dirs.push(PathBuf::from(d));
     }
     dirs.push(PathBuf::from("profiles"));
+    if let Some(home) = crate::settings::Settings::user_dir() {
+        dirs.push(home.join("profiles"));
+    }
     if let Ok(exe) = std::env::current_exe() {
         let mut dir = exe.parent().map(Path::to_path_buf);
         for _ in 0..4 {
@@ -227,6 +331,30 @@ mod tests {
             n >= 2,
             "expected the local and OpenRouter profiles, found {n}"
         );
+    }
+
+    #[test]
+    fn built_in_profiles_are_the_shipped_ones() {
+        let mut on_disk: Vec<String> = std::fs::read_dir(profiles_dir())
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+            .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+            .collect();
+        on_disk.sort();
+        let mut built_in: Vec<String> = BUILT_IN.iter().map(|(n, _)| (*n).to_owned()).collect();
+        built_in.sort();
+        assert_eq!(built_in, on_disk, "add new profiles to BUILT_IN");
+        for (name, text) in BUILT_IN {
+            let p = Profile::from_toml(text, Path::new(name)).unwrap();
+            assert_eq!(&p.name, name, "a profile's name is its file name");
+        }
+        assert!(named("qwen4-35b-local").is_ok());
+        assert!(matches!(
+            named("no-such-profile"),
+            Err(ProfileError::NotFound(..))
+        ));
     }
 
     #[test]

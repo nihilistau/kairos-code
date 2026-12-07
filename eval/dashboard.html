@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kc eval</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface-1: #ffffff;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11, 11, 11, 0.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface-1: #191919;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --border: rgba(255, 255, 255, 0.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b;
+  --surface-1: #191919;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --grid: #303030;
+  --axis: #474747;
+  --border: rgba(255, 255, 255, 0.10);
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root {
+  background: var(--page);
+  color: var(--text-primary);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  min-height: 100vh;
+  padding: 32px clamp(16px, 4vw, 48px) 48px;
+}
+h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+.sub { color: var(--text-secondary); margin: 0; }
+.filters { display: flex; gap: 12px; align-items: center; margin: 24px 0 16px; }
+.filters label { color: var(--text-secondary); }
+select {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px;
+}
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.card {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px;
+}
+.tile .label { color: var(--text-secondary); }
+.tile .value { font-size: 28px; font-weight: 600; margin-top: 2px; }
+.tile .note { color: var(--text-secondary); font-size: 13px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; margin-top: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--text-secondary); font-size: 13px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key { display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
+.tip {
+  position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+  min-width: 180px; display: none; z-index: 2;
+}
+.tip .v { font-weight: 600; color: var(--text-primary); }
+.tip .n { color: var(--text-secondary); }
+.tip .row { display: flex; align-items: center; gap: 6px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--text-secondary); font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; margin-top: 12px; }
+.empty { color: var(--text-secondary); padding: 24px 0; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <h1>kc eval</h1>
+  <p class="sub" id="sub"></p>
+  <div class="filters">
+    <label for="arm">Arm</label>
+    <select id="arm">
+      <option value="all">All arms</option>
+      <option value="single">Single prompt</option>
+      <option value="staged">Staged</option>
+      <option value="team">Team</option>
+    </select>
+  </div>
+  <div class="tiles" id="tiles"></div>
+  <div class="charts">
+    <div class="card chart" id="score-card">
+      <h2>Hidden tests passed</h2>
+      <p class="sub">Percent of the hidden test suite, run by run</p>
+      <div class="plot"></div>
+      <div class="legend"></div>
+      <div class="tip"></div>
+    </div>
+    <div class="card chart" id="wall-card">
+      <h2>Wall time</h2>
+      <p class="sub">Minutes from first prompt to scored, run by run</p>
+      <div class="plot"></div>
+      <div class="legend"></div>
+      <div class="tip"></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Runs</h2>
+    <p class="sub">Every row of the results table, newest first</p>
+    <div class="scroll"><table id="runs"></table></div>
+  </div>
+</div>
+<script id="data" type="application/json">{"meta":{"built":"20261208-0650","source":"eval/results.csv"},"rows":[{"arm":"kc-staged","cache_warnings":"0","cached_tokens":"10645760","completion_tokens":"194247","cost":"0.1157","decode_s":"0","edge_passed":"72","edge_total":"74","model":"qwen/qwen4-35b-a3b","passed":"75","pct":"100.0","peeked_hidden":"0","prefill_s":"0","profile":"openrouter-qwen4-35b-a3b","prompt_tokens":"10875936","reasoning_tokens":"142431","refused":"0","repairs":"0","requests":"98","run_dir":"D:\\Files\\Projects\\Kairos-Code\\eval\\runs\\20261207-0345-openrouter-qwen4-35b-a3b-staged","stops":"Done/Done/Done/Done","tool_calls":"126","tool_errors":"0","total":"75","wall_s":"831","when":"20261207-0345"},{"arm":"kc-staged","cache_warnings":"0","cached_tokens":"4343862","completion_tokens":"82458","cost":"0.0000","decode_s":"4333","edge_passed":"73","edge_total":"74","model":"qwen4-35b","passed":"73","pct":"97.3","peeked_hidden":"0","prefill_s":"168","profile":"qwen4-35b-local","prompt_tokens":"4362304","reasoning_tokens":"0","refused":"1","repairs":"2","requests":"59","run_dir":"D:\\Files\\Projects\\Kairos-Code\\eval\\runs\\20261207-0518-qwen4-35b-local-staged","stops":"Done/ContextFull/ContextFull/ContextFull","tool_calls":"58","tool_errors":"2","total":"75","wall_s":"4519","when":"20261207-0518"},{"arm":"kc-staged","cache_warnings":"0","cached_tokens":"6869672","completion_tokens":"64089","cost":"0.0000","decode_s":"3351","edge_passed":"68","edge_total":"74","model":"qwen4-35b","passed":"74","pct":"98.7","peeked_hidden":"0","prefill_s":"554","profile":"qwen4-35b-local","prompt_tokens":"6930256","reasoning_tokens":"0","refused":"0","repairs":"0","requests":"108","run_dir":"D:\\Files\\Projects\\Kairos-Code\\eval\\runs\\20261207-1539-qwen4-35b-local-staged","stops":"Done/MaxTurns/Done/ContextFull","tool_calls":"106","tool_errors":"0","total":"75","wall_s":"3958","when":"20261207-1539"},{"arm":"kc-team[openrouter-qwen4-35b-a3b]","cache_warnings":"0","cached_tokens":"3998144","completion_tokens":"184786","cost":"0.3521","decode_s":"0","edge_passed":"70","edge_total":"74","model":"z-ai/glm-5.3","passed":"75","pct":"100.0","peeked_hidden":"0","prefill_s":"0","profile":"openrouter-glm-5.3","prompt_tokens":"4427635","reasoning_tokens":"132374","refused":"1","repairs":"0","requests":"167","run_dir":"D:\\Files\\Projects\\Kairos-Code\\eval\\runs\\20261207-1903-openrouter-glm-5-team","stops":"Done","tool_calls":"198","tool_errors":"3","total":"75","wall_s":"1613","when":"20261207-1903"},{"arm":"kc-team[openrouter-qwen4-35b-a3b]","cache_warnings":"0","cached_tokens":"3107200","completion_tokens":"66550","cost":"0.5442","decode_s":"0","edge_passed":"","edge_total":"","model":"z-ai/glm-5.3","passed":"0","pct":"0.0","peeked_hidden":"0","prefill_s":"0","profile":"openrouter-glm-5.3","prompt_tokens":"3176208","reasoning_tokens":"47754","refused":"0","repairs":"2","requests":"84","run_dir":"D:\\Files\\Projects\\Kairos-Code\\eval\\runs\\20261207-1934-openrouter-glm-5-team","stops":"MaxTurns","tool_calls":"83","tool_errors":"0","total":"75","wall_s":"630","when":"20261207-1934"},{"arm":"kc-team[openrouter-qwen4-35b-a3b]","cache_warnings":"0","cached_tokens":"3889536","completion_tokens":"237070","cost":"0.2435","decode_s":"0","edge_passed":"70","edge_total":"74","model":"z-ai/glm-5.3","passed":"74","pct":"98.7","peeked_hidden":"0","prefill_s":"0","profile":"openrouter-glm-5.3","prompt_tokens":"4290026","reasoning_tokens":"169222","refused":"0","repairs":"0","requests":"158","run_dir":"D:\\Files\\Projects\\Kairos-Code\\eval\\runs\\20261207-1958-openrouter-glm-5-team","stops":"Done","tool_calls":"169","tool_errors":"1","total":"75","wall_s":"1853","when":"20261207-1958"},{"arm":"kc-team[openrouter-qwen4-35b-a3b]","cache_warnings":"0","cached_tokens":"4480512","completion_tokens":"126477","cost":"0.5917","decode_s":"0","edge_passed":"72","edge_total":"74","model":"z-ai/glm-5.3","passed":"75","pct":"100.0","peeked_hidden":"0","prefill_s":"0","profile":"openrouter-glm-5.3","prompt_tokens":"4983188","reasoning_tokens":"73372","refused":"0","repairs":"0","requests":"178","run_dir":"D:\\Files\\Projects\\Kairos-Code\\eval\\runs\\20261207-2033-openrouter-glm-5-team","stops":"Done","tool_calls":"199","tool_errors":"2","total":"75","wall_s":"837","when":"20261207-2033"},{"arm":"kc-team[qwen4-35b-local]","cache_warnings":"0","cached_tokens":"5288023","completion_tokens":"70719","cost":"0.0000","decode_s":"3411","edge_passed":"64","edge_total":"74","model":"qwen4-35b","passed":"75","pct":"100.0","peeked_hidden":"0","prefill_s":"715","profile":"qwen4-35b-local","prompt_tokens":"5396024","reasoning_tokens":"0","refused":"0","repairs":"0","requests":"148","run_dir":"D:\\Files\\Projects\\Kairos-Code\\eval\\runs\\20261207-2214-qwen4-35b-local-team","stops":"Done","tool_calls":"164","tool_errors":"3","total":"75","wall_s":"4217","when":"20261207-2214"},{"arm":"kc-team[qwen4-35b-local]","cache_warnings":"0","cached_tokens":"9083113","completion_tokens":"130378","cost":"0.1603","decode_s":"5188","edge_passed":"66","edge_total":"74","model":"z-ai/glm-5.3","passed":"73","pct":"97.3","peeked_hidden":"0","prefill_s":"737","profile":"openrouter-glm-5.3","prompt_tokens":"9230133","reasoning_tokens":"14381","refused":"4","repairs":"2","requests":"249","run_dir":"D:\\Files\\Projects\\Kairos-Code\\eval\\runs\\20261207-2324-openrouter-glm-5-team","stops":"Done","tool_calls":"256","tool_errors":"10","total":"75","wall_s":"6272","when":"20261207-2324"},{"arm":"kc-team[qwen4-35b-local]","cache_warnings":"0","cached_tokens":"6338865","completion_tokens":"92312","cost":"0.0000","decode_s":"4710","edge_passed":"64","edge_total":"74","model":"qwen4-35b","passed":"69","pct":"92.0","peeked_hidden":"0","prefill_s":"495","profile":"qwen4-35b-local","prompt_tokens":"6389909","reasoning_tokens":"0","refused":"0","repairs":"0","requests":"161","run_dir":"D:\\Files\\Projects\\Kairos-Code\\eval\\runs\\20261208-0121-qwen4-35b-local-team","stops":"MaxTurns","tool_calls":"164","tool_errors":"0","total":"75","wall_s":"5431","when":"20261208-0121"}]}</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const META = DATA.meta;
+const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
+
+// One run per row; series = arm + profile. Colour follows the series across every filter.
+// `kc eval` stamps runs as yyyyMMdd-HHmm, local time.
+const parseStamp = (w) => w && w.length >= 13 ? new Date(+w.slice(0, 4), +w.slice(4, 6) - 1, +w.slice(6, 8), +w.slice(9, 11), +w.slice(11, 13)) : null;
+const runs = DATA.rows.map((r, i) => {
+  const when = r.when || "";
+  const date = parseStamp(when);
+  const arm = r.arm || "";
+  const family = arm.includes("team") ? "team" : arm.includes("single") ? "single" : arm.includes("staged") ? "staged" : "other";
+  return {
+    i, when, date, arm, family, profile: r.profile || "",
+    series: arm + " · " + (r.profile || ""),
+    pct: num(r.pct), passed: num(r.passed), total: num(r.total),
+    edgePassed: num(r.edge_passed), edgeTotal: num(r.edge_total),
+    wall: num(r.wall_s), requests: num(r.requests), cost: num(r.cost),
+    prompt: num(r.prompt_tokens), completion: num(r.completion_tokens), stops: r.stops || "",
+  };
+}).sort((a, b) => a.when.localeCompare(b.when));
+const seriesNames = [...new Set(runs.map((r) => r.series))].sort();
+const colour = (s) => `var(--s${(seriesNames.indexOf(s) % 8) + 1})`;
+
+const fmtDate = (d) => d ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+const fmtTime = (d) => d ? d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+const fmtMin = (s) => s == null ? "–" : (s / 60).toFixed(s < 600 ? 1 : 0) + " min";
+const fmtCost = (c) => c == null ? "–" : c === 0 ? "$0" : "$" + c.toFixed(c < 1 ? 3 : 2);
+const fmtPct = (p) => p == null ? "–" : (Math.round(p * 10) / 10) + "%";
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const SVG = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+
+document.getElementById("sub").textContent =
+  `${runs.length} runs from ${META.source}, built ${fmtTime(parseStamp(META.built)) || META.built}. Each run is one kc eval of the test-project benchmark.`;
+
+function niceTicks(lo, hi, count) {
+  const span = hi - lo || 1;
+  const step0 = span / count;
+  const mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= count) || mag * 10;
+  const start = Math.floor(lo / step) * step;
+  const ticks = [];
+  for (let v = start; v <= hi + step * 0.001; v += step) ticks.push(+v.toFixed(6));
+  return ticks;
+}
+
+function lineChart(card, shown, value, opts) {
+  const plot = card.querySelector(".plot"), legend = card.querySelector(".legend"), tip = card.querySelector(".tip");
+  plot.replaceChildren(); legend.replaceChildren(); tip.style.display = "none";
+  const pts = shown.filter((r) => value(r) != null);
+  if (!pts.length) { plot.appendChild(el("div", "empty", "No runs for this arm.")); return; }
+  const W = 640, H = 260, m = { l: 44, r: 16, t: 10, b: 28 };
+  const xs = (k) => m.l + (pts.length === 1 ? (W - m.l - m.r) / 2 : k * (W - m.l - m.r) / (pts.length - 1));
+  let lo = Math.min(...pts.map(value)), hi = Math.max(...pts.map(value));
+  if (opts.min != null) lo = Math.min(lo, opts.min);
+  if (opts.max != null) hi = Math.max(hi, opts.max);
+  const ticks = niceTicks(opts.zero ? 0 : lo, hi, 4);
+  const y0 = ticks[0], y1 = ticks[ticks.length - 1];
+  const ys = (v) => m.t + (H - m.t - m.b) * (1 - (v - y0) / ((y1 - y0) || 1));
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opts.label });
+  for (const t of ticks) {
+    svg.appendChild(svgEl("line", { x1: m.l, x2: W - m.r, y1: ys(t), y2: ys(t), stroke: t === y0 ? "var(--axis)" : "var(--grid)", "stroke-width": 1 }));
+    const tx = svgEl("text", { x: m.l - 8, y: ys(t) + 4, "text-anchor": "end", fill: "var(--text-secondary)", "font-size": 11, style: "font-variant-numeric: tabular-nums" });
+    tx.textContent = opts.tick(t); svg.appendChild(tx);
+  }
+  // A date under the first run of each day.
+  let lastDay = "";
+  pts.forEach((r, k) => {
+    const day = fmtDate(r.date);
+    if (day && day !== lastDay) {
+      const tx = svgEl("text", { x: xs(k), y: H - 8, "text-anchor": k === 0 ? "start" : "middle", fill: "var(--text-secondary)", "font-size": 11 });
+      tx.textContent = day; svg.appendChild(tx); lastDay = day;
+    }
+  });
+  const present = seriesNames.filter((s) => pts.some((r) => r.series === s));
+  for (const s of present) {
+    const idx = pts.map((r, k) => [r, k]).filter(([r]) => r.series === s);
+    if (idx.length > 1) {
+      svg.appendChild(svgEl("polyline", {
+        points: idx.map(([r, k]) => `${xs(k)},${ys(value(r))}`).join(" "),
+        fill: "none", stroke: colour(s), "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round",
+      }));
+    }
+  }
+  const cross = svgEl("line", { y1: m.t, y2: H - m.b, stroke: "var(--axis)", "stroke-width": 1, visibility: "hidden" });
+  svg.appendChild(cross);
+  const dots = pts.map((r, k) => {
+    const c = svgEl("circle", { cx: xs(k), cy: ys(value(r)), r: 4, fill: colour(r.series), stroke: "var(--surface-1)", "stroke-width": 2 });
+    svg.appendChild(c); return c;
+  });
+  // The hit area is the whole plot: the crosshair snaps to the nearest run.
+  const hit = svgEl("rect", { x: m.l - 8, y: 0, width: W - m.l - m.r + 16, height: H - m.b, fill: "transparent", tabindex: 0, "aria-label": opts.label + ": use the arrow keys to step through runs" });
+  svg.appendChild(hit);
+  let cur = -1;
+  const show = (k) => {
+    cur = Math.max(0, Math.min(pts.length - 1, k));
+    const r = pts[cur];
+    cross.setAttribute("x1", xs(cur)); cross.setAttribute("x2", xs(cur)); cross.setAttribute("visibility", "visible");
+    dots.forEach((d, j) => d.setAttribute("r", j === cur ? 6 : 4));
+    tip.replaceChildren();
+    tip.appendChild(el("div", "v", opts.tick(value(r)) + (opts.extra ? opts.extra(r) : "")));
+    const row = el("div", "row");
+    const key = el("span", "key"); key.style.background = colour(r.series);
+    row.appendChild(key); row.appendChild(el("span", "n", r.series)); tip.appendChild(row);
+    tip.appendChild(el("div", "n", fmtTime(r.date)));
+    tip.style.display = "block";
+    const box = svg.getBoundingClientRect(), cardBox = card.getBoundingClientRect();
+    const px = box.left - cardBox.left + xs(cur) * box.width / W;
+    const py = box.top - cardBox.top + ys(value(r)) * box.height / H;
+    const left = px + 14 + tip.offsetWidth > card.clientWidth ? px - 14 - tip.offsetWidth : px + 14;
+    tip.style.left = Math.max(8, left) + "px"; tip.style.top = Math.max(8, py - tip.offsetHeight / 2) + "px";
+  };
+  const hide = () => { cross.setAttribute("visibility", "hidden"); dots.forEach((d) => d.setAttribute("r", 4)); tip.style.display = "none"; cur = -1; };
+  hit.addEventListener("pointermove", (e) => {
+    const box = svg.getBoundingClientRect();
+    const x = (e.clientX - box.left) * W / box.width;
+    let best = 0;
+    pts.forEach((_, k) => { if (Math.abs(xs(k) - x) < Math.abs(xs(best) - x)) best = k; });
+    show(best);
+  });
+  hit.addEventListener("pointerleave", hide);
+  hit.addEventListener("focus", () => show(pts.length - 1));
+  hit.addEventListener("blur", hide);
+  hit.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") { show(cur - 1); e.preventDefault(); }
+    if (e.key === "ArrowRight") { show(cur + 1); e.preventDefault(); }
+  });
+  plot.appendChild(svg);
+  if (present.length > 1) {
+    for (const s of present) {
+      const item = el("span");
+      const key = el("span", "key"); key.style.background = colour(s);
+      item.appendChild(key); item.appendChild(document.createTextNode(s));
+      legend.appendChild(item);
+    }
+  }
+}
+
+function tiles(shown) {
+  const box = document.getElementById("tiles");
+  box.replaceChildren();
+  const tile = (label, value, note) => {
+    const t = el("div", "card tile");
+    t.appendChild(el("div", "label", label)); t.appendChild(el("div", "value", value)); t.appendChild(el("div", "note", note));
+    box.appendChild(t);
+  };
+  if (!shown.length) { tile("Runs", "0", "No runs for this arm"); return; }
+  const latest = shown[shown.length - 1];
+  const scored = shown.filter((r) => r.pct != null);
+  const best = scored.reduce((a, b) => (b.pct > a.pct || (b.pct === a.pct && (b.wall ?? 1e12) < (a.wall ?? 1e12)) ? b : a), scored[0]);
+  tile("Runs", String(shown.length), `${new Set(shown.map((r) => r.profile)).size} profiles`);
+  tile("Latest run", fmtPct(latest.pct), `${latest.series}, ${fmtTime(latest.date)}`);
+  if (best) tile("Best score", fmtPct(best.pct), `${best.series}, ${fmtMin(best.wall)}, ${fmtCost(best.cost)}`);
+}
+
+function table(shown) {
+  const t = document.getElementById("runs");
+  t.replaceChildren();
+  const cols = [
+    ["When", (r) => fmtTime(r.date)], ["Arm", (r) => r.arm], ["Profile", (r) => r.profile],
+    ["Hidden", (r) => r.passed == null ? "–" : `${r.passed}/${r.total}`, true],
+    ["Edge", (r) => r.edgePassed == null ? "–" : `${r.edgePassed}/${r.edgeTotal}`, true],
+    ["Wall", (r) => fmtMin(r.wall), true], ["Requests", (r) => r.requests ?? "–", true],
+    ["Prompt tokens", (r) => r.prompt == null ? "–" : r.prompt.toLocaleString(), true],
+    ["Output tokens", (r) => r.completion == null ? "–" : r.completion.toLocaleString(), true],
+    ["Cost", (r) => fmtCost(r.cost), true], ["Stops", (r) => r.stops],
+  ];
+  const head = el("tr");
+  for (const [name, , n] of cols) head.appendChild(el("th", n ? "num" : "", name));
+  t.appendChild(head);
+  for (const r of [...shown].reverse()) {
+    const tr = el("tr");
+    for (const [, f, n] of cols) tr.appendChild(el("td", n ? "num" : "", String(f(r))));
+    t.appendChild(tr);
+  }
+}
+
+function render() {
+  const arm = document.getElementById("arm").value;
+  const shown = runs.filter((r) => arm === "all" || r.family === arm);
+  tiles(shown);
+  lineChart(document.getElementById("score-card"), shown, (r) => r.pct, {
+    label: "Hidden tests passed, percent", tick: (v) => Math.round(v) + "%", max: 100,
+    extra: (r) => r.passed == null ? "" : `  (${r.passed}/${r.total})`,
+  });
+  lineChart(document.getElementById("wall-card"), shown, (r) => r.wall == null ? null : r.wall / 60, {
+    label: "Wall time, minutes", tick: (v) => (Math.round(v * 10) / 10) + " min", zero: true,
+  });
+  table(shown);
+}
+document.getElementById("arm").addEventListener("change", render);
+render();
+</script>
+</body>
+</html>

@@ -1,4 +1,6 @@
+mod admin;
 mod common;
+mod dashboard;
 mod eval;
 mod run;
 mod serve;
@@ -39,12 +41,25 @@ enum Cmd {
     Mcp(serve::TaskArgs),
     /// Serve tasks over HTTP with server-sent events (and MCP at /mcp), for the Kairos UI.
     Serve(serve::ServeArgs),
+    /// Build a static HTML page of the `kc eval` results over time.
+    Dashboard(dashboard::DashboardArgs),
+    /// List the model profiles kc can use, where each comes from, and whether its key is there.
+    Profiles(ProfilesArgs),
+    /// Check whether a newer kc has been released.
+    Update,
     /// List this project's saved sessions.
     Sessions {
         /// Project folder (default: current folder).
         #[arg(long)]
         cwd: Option<std::path::PathBuf>,
     },
+}
+
+#[derive(clap::Args)]
+struct ProfilesArgs {
+    /// Print one JSON array instead of the table. The key itself is never in it.
+    #[arg(long)]
+    json: bool,
 }
 
 /// First line of a prompt, shortened, for step headers.
@@ -58,7 +73,14 @@ struct AskArgs {
     #[arg(required = true)]
     prompt: Vec<String>,
     /// Profile name (looked up in profiles/) or path to a profile TOML.
-    #[arg(short, long, default_value = "qwen4-35b-local", env = "KC_PROFILE")]
+    // `-P` like every other command; `-p` still works, since ask had it first.
+    #[arg(
+        short = 'P',
+        short_alias = 'p',
+        long,
+        default_value = "qwen4-35b-local",
+        env = "KC_PROFILE"
+    )]
     profile: String,
     /// Turn thinking on (overrides the profile).
     #[arg(long, conflicts_with = "no_think")]
@@ -91,6 +113,9 @@ fn main() -> ExitCode {
         Some(Cmd::Chat(a)) => rt.block_on(tui::main(a, None)),
         Some(Cmd::Resume(a)) => rt.block_on(tui::main(a.tui, Some(a.id))),
         Some(Cmd::Sessions { cwd }) => tui::list_sessions(&cwd),
+        Some(Cmd::Profiles(a)) => admin::profiles(a.json),
+        Some(Cmd::Dashboard(a)) => dashboard::dashboard(a),
+        Some(Cmd::Update) => admin::update(),
         Some(Cmd::Ask(a)) => rt.block_on(ask(a)),
         Some(Cmd::Run(a)) => rt.block_on(run::run(a)),
         Some(Cmd::Eval(a)) => rt.block_on(eval::eval(a)),
@@ -107,8 +132,7 @@ fn main() -> ExitCode {
 }
 
 async fn ask(a: AskArgs) -> Result<(), Box<dyn std::error::Error>> {
-    let path = profile::find(&a.profile)?;
-    let p = Profile::load(&path)?;
+    let p = profile::named(&a.profile)?;
     let backend = Backend::from_profile(&p)?;
 
     let mut question = a.prompt.join(" ");

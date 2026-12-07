@@ -7,7 +7,7 @@ context = 1048576               # OpenRouter /models, 2026-12-07
 
 [key]
 env = "OPENROUTER_API_KEY"
-file = 'D:\Files\Projects\test-project\openrouter.txt'
+file = "~/.kairos-code/keys/openrouter.txt"
 
 [reasoning]
 thinking = true    # think16k result still pending in the benchmark

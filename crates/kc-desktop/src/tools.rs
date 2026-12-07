@@ -225,7 +225,7 @@ impl Tool for Look {
     fn subject(&self, args: &Value) -> Option<String> {
         target_app(args)
     }
-    fn run(&self, args: &Value, _ctx: &Ctx) -> ToolResult {
+    fn run(&self, args: &Value, ctx: &Ctx) -> ToolResult {
         let vision = self.vision.clone().ok_or(
             "no vision model: start kc with --vision PROFILE (or a profile with vision = true), or use desktop_tree",
         )?;
@@ -241,10 +241,15 @@ impl Tool for Look {
              of this image.\n\nQuestion: {question}",
             cap.label, cap.width, cap.height
         );
-        let (answer, tokens) = vision.ask(prompt, &cap.png)?;
+        let (answer, usage) = vision.ask(prompt, &cap.png)?;
+        ctx.side.record(
+            usage.prompt_tokens,
+            usage.completion_tokens,
+            usage.cost.unwrap_or(0.0),
+        );
         Ok(format!(
-            "[{} via {}, {}x{}, {tokens} prompt tokens]\n{answer}",
-            cap.label, vision.name, cap.width, cap.height
+            "[{} via {}, {}x{}, {} prompt tokens]\n{answer}",
+            cap.label, vision.name, cap.width, cap.height, usage.prompt_tokens
         ))
     }
 }

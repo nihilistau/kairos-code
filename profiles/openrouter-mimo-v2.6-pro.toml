@@ -8,7 +8,7 @@ vision = true                   # image input, per OpenRouter /models (2026-12-0
 
 [key]
 env = "OPENROUTER_API_KEY"
-file = 'D:\Files\Projects\test-project\openrouter.txt'
+file = "~/.kairos-code/keys/openrouter.txt"
 
 [reasoning]
 thinking = false   # benchmark: no-think 69/75, think16k ran out of output (0/75)
