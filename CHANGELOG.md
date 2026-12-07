@@ -1,0 +1,40 @@
+# Changelog
+
+What changed, release by release. Measurements and the reasons behind each change are in `docs/progress.md` and
+`docs/decisions.md`.
+
+Versioning: each finished milestone is a `0.0.x` release, tagged on `main` when its PR merges (M0 = 0.0.1 …
+M8 = 0.0.9). `0.1.0` is the first public cut, at the end of the plan, with READMEs. After that, minor versions
+for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
+
+## Unreleased
+
+## 0.0.4 — 2026-12-07 — M3 live use
+- `kc` / `kc chat`: an interactive TUI (ratatui) with streaming output, one-line tool calls that expand (ctrl+o),
+  diffs for edits, and a status line with context used, per-turn cache hit and prefill/decode speed. Esc interrupts;
+  messages typed while the agent works go in before its next request. Warms the server on start.
+- Permission prompts: allow once, always (written to `.kc/settings.toml`), or deny with a reason. `/permissions`,
+  `/allow`, `/ask`, `/deny`, `/unrule` view and edit rules, keeping the files' comments.
+- Sessions saved as JSONL under `~/.kairos-code/sessions/`; `kc sessions`, `kc resume [N|id]`, `/sessions`,
+  `/resume`, `/clear`. `kc run` saves one too (`--no-session` to skip).
+- Compaction: automatic at 75% of the context (`--compact-at`), or `/compact`; keeps the latest turn and turns itself
+  off if it can't get under the threshold.
+- Plan mode with approval (`/plan`, then `y`); thinking on for planning turns, off for execution turns; `/think`.
+- Project instructions from `KAIROS.md`, `CLAUDE.md` or `AGENTS.md` in the system prompt.
+- `kc run` prints one line per request with the cache hit and speed.
+- Not yet met: M3's multi-hour session on a real repo.
+
+## 0.0.3 — 2026-12-07 — M2 agent loop
+- Tools: read, write, exact-string edit, glob, grep, shell (PowerShell / bash, timeouts, process-tree kill), todo.
+- Permissions modelled on Claude Code: allow / ask / deny rules in user, project and local settings and flags;
+  modes default, accept-edits, plan, bypass (`--yolo` only).
+- The agent loop: append-only context, cache-hit check per request, context-limit handling, reasoning dropped from
+  history. `kc run -p` (headless) and `kc eval` (the test-project benchmark): 74/75 on the local model.
+
+## 0.0.2 — 2026-12-07 — M1 providers
+- Backends: OpenAI-compatible (llama-server, OpenRouter, generic dialects), Anthropic Messages, sp-daemon stub.
+  Streaming, cancellation, usage and timing; reasoning on/off with a budget; tool-call repair.
+- `kc ask` with a stats footer.
+
+## 0.0.1 — 2026-12-07 — M0 groundwork
+- Cargo workspace, model profiles (`profiles/*.toml`), llama-server timing smoke test, CI on Windows and Linux.

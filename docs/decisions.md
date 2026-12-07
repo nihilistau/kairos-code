@@ -258,3 +258,9 @@ Two failure modes the forced runs found, both fixed and tested:
   automatic compaction turns off for the session (ContextFull still stops the run safely).
 - Dropping the latest turn's tool results made the model repeat the same read, which refilled the context and
   compacted again, forever. The latest assistant turn and its results are now always kept.
+
+## 2026-12-07 — Versioning: 0.0.x per milestone, 0.1.0 as the first public cut
+Each milestone's PR merging to `main` is a release: the workspace version goes to `0.0.<milestone + 1>`, the merge
+commit is tagged `v0.0.x`, and `CHANGELOG.md` gets an entry. `0.1.0` comes at the end of the plan (M8), when the
+READMEs are written and the repos are presented. After that: minor for new capabilities, patch for fixes. Path
+dependencies between the workspace crates carry no version requirement, so a bump touches one line.
