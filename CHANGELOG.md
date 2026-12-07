@@ -9,6 +9,14 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+### M4 orchestration (in progress)
+- Teams: `--worker PROFILE` (and `--reviewer`) makes the main agent an orchestrator with `delegate`, `wait`,
+  `reply`, `tell` and `cancel`; subagents ask questions or send progress through `message_orchestrator`. Mailbox
+  and per-agent logs in `<session>-team/`. Budgets: `--worker-turns`, `--worker-minutes`, `--max-spend`.
+- Local agents take turns on llama-server's slot, with KV parked and restored between them (slot save/restore).
+- `kc eval --arm team`: the single prompt to an orchestrator with subagents; the row sums every agent's tokens.
+- `kc run`: several tasks in one session (`-p` repeated, `--prompt-file`) and `--resume`.
+
 ## 0.0.4 — 2026-12-07 — M3 live use
 - `kc` / `kc chat`: an interactive TUI (ratatui) with streaming output, one-line tool calls that expand (ctrl+o),
   diffs for edits, and a status line with context used, per-turn cache hit and prefill/decode speed. Esc interrupts;
