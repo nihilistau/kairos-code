@@ -27,13 +27,14 @@ impl Tool for Fetch {
     }
     fn run(&self, args: &Value, _ctx: &Ctx) -> ToolResult {
         let url = arg_str(args, "url")?;
-        let parsed = url_host(url).ok_or_else(|| format!("invalid URL: {url}"))?;
+        // Checks the scheme and that there is a host; the request goes to the URL itself.
+        url_host(url).ok_or_else(|| format!("not an http(s) URL: {url}"))?;
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| format!("could not build HTTP client: {e}"))?;
         let resp = client
-            .get(&parsed)
+            .get(url)
             .send()
             .map_err(|e| format!("fetch {url}: {e}"))?;
         let status = resp.status();
@@ -138,16 +139,28 @@ fn html_to_text(html: &str) -> String {
                     }
                 }
                 '&' => {
-                    // Decode entity.
-                    let mut entity = String::new();
-                    entity.push('&');
-                    for c in chars.by_ref().take(10) {
+                    // An entity is `&name;` or `&#n;`; a bare & (as in "AT&T") stays as it is and
+                    // consumes nothing, so a tag right after it is still recognised.
+                    let mut ahead = chars.clone();
+                    let mut entity = String::from("&");
+                    let mut closed = false;
+                    for c in ahead.by_ref().take(10) {
                         entity.push(c);
                         if c == ';' {
+                            closed = true;
+                            break;
+                        }
+                        if !(c.is_ascii_alphanumeric() || c == '#') {
                             break;
                         }
                     }
-                    out.push_str(decode_entity(&entity));
+                    match decode_entity(&entity).filter(|_| closed) {
+                        Some(d) => {
+                            out.push_str(&d);
+                            chars = ahead;
+                        }
+                        None => out.push('&'),
+                    }
                     last_was_space = false;
                 }
                 _ => {
@@ -161,9 +174,19 @@ fn html_to_text(html: &str) -> String {
     out.trim().to_owned()
 }
 
-/// Decodes common HTML entities.
-fn decode_entity(entity: &str) -> &str {
-    match entity {
+/// Decodes the common named entities and numeric ones (`&#39;`, `&#x27;`).
+fn decode_entity(entity: &str) -> Option<String> {
+    let num = entity
+        .strip_prefix("&#")
+        .and_then(|n| n.strip_suffix(';'))
+        .and_then(|n| match n.strip_prefix(['x', 'X']) {
+            Some(hex) => u32::from_str_radix(hex, 16).ok(),
+            None => n.parse().ok(),
+        });
+    if let Some(n) = num {
+        return char::from_u32(n).map(String::from);
+    }
+    let s = match entity {
         "&amp;" | "&AMP;" => "&",
         "&lt;" | "&LT;" => "<",
         "&gt;" | "&GT;" => ">",
@@ -182,8 +205,9 @@ fn decode_entity(entity: &str) -> &str {
         "&rsquo;" | "&RSQUO;" => "\u{2019}",
         "&bull;" | "&BULL;" => "•",
         "&middot;" | "&MIDDOT;" => "·",
-        _ => entity,
-    }
+        _ => return None,
+    };
+    Some(s.to_owned())
 }
 
 #[cfg(test)]
@@ -231,6 +255,23 @@ mod tests {
     fn html_to_text_decodes_entities() {
         let html = "<p>a &amp; b &lt; c &gt; d</p>";
         assert_eq!(html_to_text(html), "a & b < c > d");
+    }
+
+    #[test]
+    fn a_bare_ampersand_is_kept_and_eats_nothing() {
+        assert_eq!(
+            html_to_text("AT&T <b>rocks</b> &#39;x&#x27; &bogus;"),
+            "AT&T rocks 'x' &bogus;"
+        );
+    }
+
+    #[test]
+    #[ignore = "needs the network"]
+    fn fetches_a_page_over_https() {
+        let out = Fetch
+            .run(&json!({"url": "https://example.com/"}), &Ctx::new("."))
+            .unwrap();
+        assert!(out.contains("Example Domain"), "{out}");
     }
 
     #[test]
