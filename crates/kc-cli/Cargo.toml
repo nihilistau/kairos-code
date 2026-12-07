@@ -10,6 +10,7 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 kc-config = { path = "../kc-config" }
 kc-core = { path = "../kc-core" }
 kc-providers = { path = "../kc-providers" }
+kc-desktop = { path = "../kc-desktop" }
 kc-mcp = { path = "../kc-mcp" }
 kc-server = { path = "../kc-server" }
 kc-tools = { path = "../kc-tools" }

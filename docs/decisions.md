@@ -330,3 +330,36 @@ A task outlives the call that starts it. Kairos's bridge can connect per call (`
 session, and a stdio child dies with its session, taking its running tasks with it. `kc serve` is a process the
 user starts, keeps its tasks until it stops, and listens on 127.0.0.1 (a non-loopback address needs `--token`).
 In Kairos the entry ships with `"enabled": false`, so it costs nothing while `kc serve` is not running.
+
+## 2026-12-08 — Computer use reads the UI Automation tree first, and acts through its patterns
+A window's UI Automation tree names every control with its state (`RadioButton "Dark" [selected]`,
+`Edit "Name" = "Ada"`, `[on]`, `[expanded]`) in a few hundred tokens, and is exact where a screenshot is a
+guess. So `desktop_tree` is the main way to see, unnamed layout containers are folded away, and offscreen
+elements are left out. Actions go through the patterns (invoke, select, toggle, expand, set value) and only
+fall back to the mouse when a control has none: a pattern works on a window that isn't in front, and doesn't
+depend on coordinates. After an action on an element the tool reports that element's state, so a change that
+didn't take shows at once (the first runs had the agent "verify" from a screenshot a theme that hadn't
+changed). In the 10-round Calculator run no action used the mouse.
+
+## 2026-12-08 — Screenshots go to a vision model as a question, not into the conversation
+`desktop_look` sends one screenshot (longest side 1280 px) and a question to a vision profile and returns its
+text answer. The main conversation never holds an image: an image there is re-read on every later request,
+and most main models in `profiles/` can't take one. The vision profile is `--vision PROFILE`, or the main
+profile when it says `vision = true`. A 418x675 window cost 381 prompt tokens on OpenRouter's Qwen4. The cost
+of these side requests isn't in the run's totals yet.
+
+## 2026-12-08 — Desktop permissions are per app, and browsers and terminals stay read-only
+Each desktop call names an app, the program behind the window (`notepad`, `calculatorapp`; a store app's
+frame belongs to ApplicationFrameHost, so the app is the process inside it). `Screen(app)` allows looking,
+`Desktop(app)` allows acting and looking, both globs. Anything that shows every app (the window list, the
+whole screen) needs `Screen(*)`. Browsers and terminals can be looked at under the usual rules, but acting on
+one needs a rule naming it exactly (`Desktop(msedge)`): a blanket `Desktop` would otherwise hand over a browser
+signed in to everything, or a shell. Mouse, keyboard and screenshots of a window only proceed when that window
+really is in front, since otherwise the input lands in, or the picture shows, another app. The tools are only
+loaded with `--desktop`: their five schemas add about 680 tokens to every request (787 → 1466).
+
+## 2026-12-08 — One thread owns UI Automation
+UI Automation is COM; its objects belong to the thread that made them. A worker thread holds the automation
+object and the element ids of the last tree, and tools send it jobs over a channel (45 s timeout, for a hung
+app). Element ids are numbers in the last `desktop_tree` output; a subtree read adds ids rather than
+resetting them.

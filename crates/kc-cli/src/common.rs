@@ -40,6 +40,61 @@ impl McpArgs {
     }
 }
 
+/// Computer use (Windows): the desktop tools, and the model that reads screenshots.
+#[derive(clap::Args, Clone, Default)]
+pub struct DesktopArgs {
+    /// Give the agent the desktop: windows, UI Automation trees, clicks and keys, launching apps. Each app
+    /// still needs permission (`Screen(app)` to look, `Desktop(app)` to act).
+    #[arg(long)]
+    pub desktop: bool,
+    /// Profile that reads screenshots for `desktop_look` (default: the main profile, if it has `vision = true`).
+    #[arg(long, value_name = "PROFILE")]
+    pub vision: Option<String>,
+}
+
+impl DesktopArgs {
+    pub fn tools(&self, main: &Profile) -> Vec<std::sync::Arc<dyn kc_tools::Tool>> {
+        if !self.desktop {
+            return Vec::new();
+        }
+        if !kc_desktop::supported() {
+            eprintln!("warning: --desktop needs Windows; no desktop tools");
+            return Vec::new();
+        }
+        let vision = match self.vision.as_deref() {
+            Some(name) => match profile::find(name)
+                .map_err(|e| e.to_string())
+                .and_then(|path| Profile::load(&path).map_err(|e| e.to_string()))
+            {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    eprintln!("warning: vision profile {name}: {e}");
+                    None
+                }
+            },
+            None => main.vision.then(|| main.clone()),
+        };
+        let vision = vision.and_then(|p| match Backend::from_profile(&p) {
+            Ok(b) => Some(kc_desktop::Vision {
+                backend: std::sync::Arc::new(b),
+                name: p.name.clone(),
+                max_tokens: 1500,
+            }),
+            Err(e) => {
+                eprintln!("warning: vision profile {}: {e}", p.name);
+                None
+            }
+        });
+        eprintln!(
+            "Desktop: on; screenshots read by {}",
+            vision
+                .as_ref()
+                .map_or("nobody (no vision profile)", |v| v.name.as_str())
+        );
+        kc_desktop::tools(vision)
+    }
+}
+
 #[derive(clap::Args, Clone)]
 pub struct ModelArgs {
     /// Profile name (looked up in profiles/) or path to a profile TOML.
@@ -194,10 +249,17 @@ impl Printer {
                 let first = preview.lines().next().unwrap_or("").to_owned();
                 eprintln!("{}", self.dim(&format!("  x {first}")));
             }
-            Event::Refused { name, reason } => {
+            Event::Refused {
+                name,
+                summary,
+                reason,
+            } => {
                 self.end_reasoning();
                 self.newline();
-                eprintln!("{}", self.dim(&format!("> {name}: refused ({reason})")));
+                eprintln!(
+                    "{}",
+                    self.dim(&format!("> {name}: {summary} refused ({reason})"))
+                );
             }
             Event::Warning(w) => {
                 self.end_reasoning();
@@ -384,7 +446,11 @@ pub fn sub_line(id: &str, e: &Event) -> Option<String> {
         Event::ToolEnd {
             ok: false, preview, ..
         } => format!("[{id}]   x {}", preview.lines().next().unwrap_or_default()),
-        Event::Refused { name, reason } => format!("[{id}] > {name}: refused ({reason})"),
+        Event::Refused {
+            name,
+            summary,
+            reason,
+        } => format!("[{id}] > {name}: {summary} refused ({reason})"),
         Event::Warning(w) => format!("[{id}] warning: {w}"),
         Event::Compacted { before, after, .. } => {
             format!("[{id}] compacted ~{before} -> ~{after} tokens")

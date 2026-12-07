@@ -39,6 +39,8 @@ pub struct TuiArgs {
     pub team: crate::common::TeamArgs,
     #[command(flatten)]
     pub mcp: crate::common::McpArgs,
+    #[command(flatten)]
+    pub desktop: crate::common::DesktopArgs,
     /// Model requests allowed per message before stopping.
     #[arg(long, default_value_t = 200)]
     pub max_turns: u32,
@@ -73,7 +75,7 @@ enum Msg {
     Sub(String, Event),
     Approval(Approval),
     Done(Box<Agent>, JobKind, Result<Option<StopReason>, String>),
-    Warmed(Box<Agent>, Result<Completion, String>),
+    Warmed(Box<Agent>, Box<Result<Completion, String>>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -450,7 +452,7 @@ impl App {
                 }
                 Job::Warm => {
                     let r = agent.warm(&cancel).await;
-                    let _ = tx.send(Msg::Warmed(agent, r.map_err(|e| e.to_string())));
+                    let _ = tx.send(Msg::Warmed(agent, Box::new(r.map_err(|e| e.to_string()))));
                 }
             }
         });
@@ -533,7 +535,11 @@ impl App {
                     *output = preview;
                 }
             }
-            Event::Refused { name, reason } => self.warn(format!("{name} refused: {reason}")),
+            Event::Refused {
+                name,
+                summary,
+                reason,
+            } => self.warn(format!("{name} {summary} refused: {reason}")),
             Event::Warning(w) => self.warn(w),
             Event::Info(i) => self.info(i),
             Event::Steered(s) => {
@@ -1026,6 +1032,7 @@ pub async fn main(
         tx.clone(),
     );
     app.mcp = args.mcp.connect(&root);
+    app.mcp.extend(args.desktop.tools(&p));
     app.info(format!(
         "Kairos Code {} · {} · {} · /help for commands",
         env!("CARGO_PKG_VERSION"),
@@ -1101,7 +1108,7 @@ impl App {
             Msg::Done(agent, kind, res) => self.on_done(agent, kind, res),
             Msg::Warmed(agent, res) => {
                 self.agent = Some(agent);
-                match res {
+                match *res {
                     Ok(c) => {
                         let t = c.server_timings.as_ref();
                         self.info(format!(

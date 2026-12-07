@@ -258,3 +258,31 @@
   Fixed (own group, plus a direct kill); the suite passes on Linux under WSL (117 tests). CI jobs now time
   out after 30 minutes.
 - Next: M5 PR and v0.0.6, then M6.
+
+## 2026-12-08 — M6 computer use (Windows)
+- `kc-desktop`: `desktop_windows`, `desktop_tree`, `desktop_act` (invoke, select, toggle, expand, collapse,
+  set_value, click, type, key, scroll, focus, close), `desktop_launch` (ShellExecute without error dialogs),
+  `desktop_look` (screenshot + question to a vision profile). Built on the `uiautomation` crate; one worker
+  thread owns the COM objects. Windows only; elsewhere `--desktop` warns and adds nothing, and the crate builds.
+- Permissions per app: `Screen(app)` / `Desktop(app)`; browsers and terminals read-only unless named; mouse,
+  keys and screenshots refused unless the window is in front. `kc run`, the TUI and `kc serve` take `--desktop`
+  and `--vision PROFILE`; profiles can say `vision = true` (set for the OpenRouter Qwen4, MiMo and DeepSeek
+  profiles, which take images per OpenRouter's model list).
+- Providers: a message can carry images (OpenAI content parts, Anthropic base64 blocks). Refusals now show what
+  was refused (`> desktop_launch: {"app":"ms-settings:colors"} refused (...)`).
+- The scripted task (`crates/kc-cli/tests/desktop_task.rs`, `--ignored`): reset Calculator's theme to "Use
+  system setting" and close it; `kc run --desktop -P openrouter-qwen4-35b-a3b --allow 'Desktop(calc*)'` opens
+  Calculator and sets its App theme to Dark; the test reads the theme from the tree; then puts it back.
+  - First runs: 1/1, then 2/3, then 4/5 twice. Failures: `invoke` on a radio button fell back to a mouse click
+    that didn't land (now: invoke tries select, toggle and expand first, and every action reports the element's
+    state after); a stale element id after a subtree read showed as a permission refusal (now resolved through
+    the window); the model read "its app theme" as the Windows theme and tried ms-settings and a registry
+    edit, all refused by the per-app rules (the prompt now says Calculator's own Settings).
+  - After the fixes: **10/10**, 13.8 requests on average (12-16), 23.6 s (17-37 s), 5 refusals in all (launch
+    attempts through URIs and the shell), no mouse clicks. Earlier rounds cost $0.0014-0.0035 each.
+- `desktop_look` checked against a known screen: after typing 12+30= in Calculator it answered "42" and "dark
+  gray" (right on both); 381 prompt tokens for a 418x675 window.
+- Keys: `+` on its own and `ctrl++` work, symbol words (`plus`, `equals`) map to their keys, and an unknown key
+  name gets a list of the valid ones instead of the parser's "Error Input Format".
+- Not done: the local model hasn't run the task (llama-server is off); vision tokens aren't in the run totals.
+- Released as 0.0.7. Next: M7 (Blender and Godot).

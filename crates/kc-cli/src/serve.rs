@@ -18,6 +18,8 @@ pub struct TaskArgs {
     pub perms: PermArgs,
     #[command(flatten)]
     pub mcp: McpArgs,
+    #[command(flatten)]
+    pub desktop: crate::common::DesktopArgs,
     /// Model requests a task may make, unless it asks for fewer.
     #[arg(long, default_value_t = 60)]
     pub max_turns: u32,
@@ -70,6 +72,7 @@ fn build(
         .map_or(args.max_turns, |m| m.min(args.max_turns));
     let (p, mut agent) = build_agent(&root, &model, policy, max_turns, None, RunLog::none(), None)?;
     agent.add_tools(&tools);
+    agent.add_tools(&args.desktop.tools(&p));
     // Saved like any session, so `kc resume` can pick a task up by hand.
     if let Some(dir) = crate::tui::sessions_dir(&root) {
         let store = kc_core::session::SessionStore::create(&dir, &root, &p.name)?;

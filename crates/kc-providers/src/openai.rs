@@ -86,7 +86,16 @@ impl OpenAiCompat {
         };
         let mut o = Map::new();
         o.insert("role".into(), json!(role));
-        o.insert("content".into(), json!(m.content));
+        if m.images.is_empty() {
+            o.insert("content".into(), json!(m.content));
+        } else {
+            let mut parts = vec![json!({"type": "text", "text": m.content})];
+            for i in &m.images {
+                parts.push(json!({"type": "image_url",
+                    "image_url": {"url": format!("data:{};base64,{}", i.media_type, i.data)}}));
+            }
+            o.insert("content".into(), Value::Array(parts));
+        }
         if let Some(id) = &m.tool_call_id {
             o.insert("tool_call_id".into(), json!(id));
         }
@@ -441,6 +450,7 @@ impl Accumulator {
                 reasoning: (!self.reasoning.is_empty()).then_some(self.reasoning),
                 tool_calls: calls,
                 tool_call_id: None,
+                images: Vec::new(),
             },
             finish,
             usage,
@@ -533,6 +543,24 @@ mod tests {
             r#"{"path":"a"}"#
         );
         assert_eq!(b["messages"][1]["tool_call_id"], "c1");
+    }
+
+    #[test]
+    fn images_go_as_content_parts() {
+        let mut m = Message::user("What is this?");
+        m.images.push(crate::Image {
+            media_type: "image/png".into(),
+            data: "AAAA".into(),
+        });
+        let r = ChatRequest {
+            messages: vec![Message::user("plain"), m],
+            ..ChatRequest::default()
+        };
+        let b = backend(Dialect::Openrouter).body(&r);
+        assert_eq!(b["messages"][0]["content"], "plain");
+        let parts = &b["messages"][1]["content"];
+        assert_eq!(parts[0], json!({"type": "text", "text": "What is this?"}));
+        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAAA");
     }
 
     #[test]

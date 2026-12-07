@@ -9,6 +9,17 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+## 0.0.7 — 2026-12-08 — M6 computer use (Windows)
+- `--desktop` (in `kc run`, the TUI and `kc serve`) gives the agent the desktop: `desktop_windows`,
+  `desktop_tree` (the UI Automation tree as text, with element ids and state), `desktop_act`, `desktop_launch`
+  and `desktop_look`.
+- `desktop_look` asks a vision model about a screenshot: `--vision PROFILE`, or the main profile if it has
+  `vision = true`.
+- Permission rules per app: `Screen(app)` to look, `Desktop(app)` to act. Browsers and terminals are read-only
+  unless a rule names them.
+- Messages can carry images (OpenAI and Anthropic formats).
+- Refused tool calls show what was refused.
+
 ## 0.0.6 — 2026-12-08 — M5 MCP and Kairos
 - MCP client: servers from `.mcp.json` (user dir, project root, `--mcp-config`), stdio or HTTP; tools are
   `mcp__<server>__<tool>` and ask for permission unless a rule allows them (`mcp__server` allows a whole server).
