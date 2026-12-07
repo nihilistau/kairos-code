@@ -305,3 +305,28 @@ earlier row. Two Claude Code baseline runs pass all 74, so every case can be met
 A subagent that has finished will never use the slot again. Saving its KV on the next handover cost 10 s and a
 3 GB file in the first parked run. The team now retires an agent when its task ends, and the next handover skips
 the save (counted as `dropped`).
+
+## 2026-12-08 — MCP servers use Claude Code's config format, and ask by default
+`.mcp.json` (`{"mcpServers": {...}}`, `${VAR}` and `${VAR:-default}` expanded) is read from the user dir, then the
+project root, then `--mcp-config` files; a later name replaces an earlier one. It is the format people already
+have, so a server set up for Claude Code works here unchanged. Tools are `mcp__<server>__<tool>`, and a rule can
+name one tool or the whole server (`mcp__server`). An MCP tool's side effects are unknown to us, so it asks
+unless a rule allows it (`Access::Mcp`): a question in the TUI or a task, a refusal in a headless `kc run`. Schemas
+lose `$schema`, titles, examples and `additionalProperties: false`, and descriptions are clipped (600 chars,
+200 per parameter), because every tool's schema is prefill on every request.
+
+## 2026-12-08 — The task service: start, follow, answer, cancel
+`kc mcp` (stdio) and `kc serve` (HTTP, SSE, and MCP at `/mcp`) are one set of operations on one `Tasks` type, so
+the two surfaces cannot drift. A task runs in the background and emits events (text per turn, tool calls,
+questions, the finish); a client long-polls `task_events` with `since`/`next` or reads the SSE stream. Questions
+cover both a permission prompt (`allow`/`always`/`deny`) and the agent's own `ask_user`; an unclear answer to a
+permission leaves the question open instead of guessing. Events are per turn, not per token: a client relaying
+progress to a person (the companion) needs what happened, and token deltas would multiply the polling for no gain.
+One task runs at a time by default, because local tasks share one GPU slot; `--parallel` raises it for cloud
+profiles. Each task is saved as a session, so `kc resume` can pick it up.
+
+## 2026-12-08 — Kairos talks to `kc serve` over loopback HTTP, not stdio
+A task outlives the call that starts it. Kairos's bridge can connect per call (`SP_MCP_POOL=0`) or recycle a
+session, and a stdio child dies with its session, taking its running tasks with it. `kc serve` is a process the
+user starts, keeps its tasks until it stops, and listens on 127.0.0.1 (a non-loopback address needs `--token`).
+In Kairos the entry ships with `"enabled": false`, so it costs nothing while `kc serve` is not running.

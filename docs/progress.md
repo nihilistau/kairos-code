@@ -233,3 +233,24 @@
   full reads of a 5,000-cell chain taking 40-160 s, and `="a1"=1` giving `#VALUE!`.
 - Next: M4 PR and v0.0.5, then M5. The local orchestrator handing one worker the whole job is the M4 weakness
   to take into later work.
+
+## 2026-12-08 — M5 MCP and Kairos
+- MCP client (`kc-mcp`): stdio and streamable-HTTP servers from `.mcp.json` files; their tools join the agent,
+  the TUI and subagents (`--mcp-config`, `--no-mcp`). Server pings are answered, pagination followed, `.cmd`
+  shims run through `cmd /C` on Windows, a server's process tree is killed on drop.
+- MCP server and task service (`kc-server`): `kc mcp` (stdio) and `kc serve` (HTTP + SSE + `/mcp`) with
+  `start_task`, `task_status`, `task_events`, `answer_question`, `cancel_task`, `list_tasks`. Tests: a scripted
+  model asking a permission and an `ask_user` question over HTTP; cancel over MCP; token auth; the real
+  `kc mcp` binary end to end over stdio.
+- Kairos (`shannon-prime-kairos` 5065b2d, 0.9.6): a `kairos-code` entry in `mcp_servers.json` pointing at
+  `kc serve`'s `/mcp`, group `delegate`, risk `machine`, shipped `"enabled": false`; the bridge now skips such a
+  server before connecting. Its gates pass (G-MCP-TRUST 66/66 with a new §12, G-OFFLEDGER 17/17, G-CLAIM,
+  G-DOCS-TRUE, G-REAL-HER, G-DURABILITY, G-MEMORY-LIFECYCLE, G-MCP-SHADOW, G-MCP-POOL, h_mcp_server).
+- Checked against a live `kc serve`: fastmcp 3.4.4's `Client` lists and calls the tools; Kairos's bridge mounts
+  all six. End to end through the bridge with `-P openrouter-qwen4-35b-a3b`: write and run fizzbuzz.py, ask the
+  user for a name, add it. Three permission questions and one `ask_user` came back as events and were answered;
+  done in 5 turns, 8 s, $0.0006, file correct.
+- Not done: the companion itself driving it from a Kairos chat. That needs the companion stack up (its model
+  holds the GPU, so `kc serve` should use a cloud profile), the entry set to `"enabled": true`, and
+  `SP_MCP_TOOLS=1`. The bridge path it would use is the one tested above.
+- Next: M5 PR and v0.0.6, then M6.

@@ -1065,11 +1065,11 @@ dependencies = [
 
 [[package]]
 name = "kc-apps"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "kc-cli"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "clap",
  "kc-config",
@@ -1090,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "kc-config"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "serde",
  "thiserror",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "kc-core"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "globset",
  "kc-config",
@@ -1116,11 +1116,11 @@ dependencies = [
 
 [[package]]
 name = "kc-desktop"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "kc-mcp"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "kc-tools",
  "reqwest",
@@ -1132,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "kc-providers"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "futures-util",
  "kc-config",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "kc-server"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "axum",
  "futures-util",
@@ -1165,7 +1165,7 @@ dependencies = [
 
 [[package]]
 name = "kc-tools"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "globset",
  "ignore",
