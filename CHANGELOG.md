@@ -16,6 +16,14 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 - Local agents take turns on llama-server's slot, with KV parked and restored between them (slot save/restore).
 - `kc eval --arm team`: the single prompt to an orchestrator with subagents; the row sums every agent's tokens.
 - `kc run`: several tasks in one session (`-p` repeated, `--prompt-file`) and `--resume`.
+- A subagent that runs out of turns, tokens or context writes a handover report before it stops.
+
+### Fixes from the first long sessions
+- After a compaction the model is told to trust the summary and go on, not re-read what it covers.
+- A call that returns exactly what the same call returned before says so (counted as `repeats`).
+- A turn with no answer and no tool call no longer ends the task; the model is asked to go on (twice).
+- Reasoning is cut at 1.5x the budget even on backends that cap it themselves (OpenRouter overshot to 29k).
+- `2>&1` no longer splits a command for permission matching; shell output is stripped of escape codes.
 
 ## 0.0.4 — 2026-12-07 — M3 live use
 - `kc` / `kc chat`: an interactive TUI (ratatui) with streaming output, one-line tool calls that expand (ctrl+o),
