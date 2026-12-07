@@ -1,6 +1,7 @@
 mod common;
 mod eval;
 mod run;
+mod serve;
 mod tui;
 
 use clap::{Parser, Subcommand};
@@ -34,6 +35,10 @@ enum Cmd {
     Chat(tui::TuiArgs),
     /// Continue a saved session in the TUI.
     Resume(tui::ResumeArgs),
+    /// Serve tasks over MCP on stdio, for Kairos, Claude or any MCP client.
+    Mcp(serve::TaskArgs),
+    /// Serve tasks over HTTP with server-sent events (and MCP at /mcp), for the Kairos UI.
+    Serve(serve::ServeArgs),
     /// List this project's saved sessions.
     Sessions {
         /// Project folder (default: current folder).
@@ -89,6 +94,8 @@ fn main() -> ExitCode {
         Some(Cmd::Ask(a)) => rt.block_on(ask(a)),
         Some(Cmd::Run(a)) => rt.block_on(run::run(a)),
         Some(Cmd::Eval(a)) => rt.block_on(eval::eval(a)),
+        Some(Cmd::Mcp(a)) => rt.block_on(serve::mcp(a)),
+        Some(Cmd::Serve(a)) => rt.block_on(serve::serve(a)),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,

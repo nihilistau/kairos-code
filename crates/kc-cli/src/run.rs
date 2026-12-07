@@ -1,6 +1,6 @@
 //! `kc run`: the agent, headless.
 
-use crate::common::{ModelArgs, Printer, TeamArgs};
+use crate::common::{McpArgs, ModelArgs, Printer, TeamArgs};
 use kc_config::settings::{Mode, Settings};
 use kc_core::agent::{Agent, Config, DEFAULT_COMPACT_AT, StopReason, Totals};
 use kc_core::permissions::Policy;
@@ -28,6 +28,8 @@ pub struct RunArgs {
     pub perms: PermArgs,
     #[command(flatten)]
     pub team: TeamArgs,
+    #[command(flatten)]
+    pub mcp: McpArgs,
     /// Model requests allowed before stopping.
     #[arg(long, default_value_t = 60)]
     pub max_turns: u32,
@@ -138,6 +140,7 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
         log,
         a.team.role_note(),
     )?;
+    agent.add_tools(&a.mcp.connect(&root));
     let (prefix, exact) = agent.prefix_tokens().await;
     eprintln!(
         "kc run | {} | {} | mode {mode:?} | fixed prefix {}{prefix} tokens (system + {} tools)",

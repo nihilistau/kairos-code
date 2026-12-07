@@ -5,6 +5,41 @@ use kc_core::agent::Event;
 use kc_providers::{Backend, ReasoningControl, StreamEvent};
 use std::io::{IsTerminal, Write};
 
+/// MCP servers: `~/.kairos-code/mcp.json`, the project's `.mcp.json` and any `--mcp-config` files.
+#[derive(clap::Args, Clone, Default)]
+pub struct McpArgs {
+    /// Another MCP config file (`.mcp.json` format). Repeatable.
+    #[arg(long = "mcp-config")]
+    pub mcp_config: Vec<std::path::PathBuf>,
+    /// Don't start any MCP servers.
+    #[arg(long)]
+    pub no_mcp: bool,
+}
+
+impl McpArgs {
+    /// Starts the configured servers and returns their tools; problems are printed, not fatal.
+    pub fn connect(&self, root: &std::path::Path) -> Vec<std::sync::Arc<dyn kc_tools::Tool>> {
+        if self.no_mcp {
+            return Vec::new();
+        }
+        let user = kc_config::settings::Settings::user_dir();
+        let loaded = kc_mcp::config::load(root, user.as_deref(), &self.mcp_config);
+        for w in &loaded.warnings {
+            eprintln!("warning: {w}");
+        }
+        if loaded.servers.is_empty() {
+            return Vec::new();
+        }
+        let set = kc_mcp::McpSet::connect(&loaded.servers);
+        for w in &set.warnings {
+            eprintln!("warning: {w}");
+        }
+        let names: Vec<&str> = set.clients.iter().map(|c| c.name.as_str()).collect();
+        eprintln!("MCP: {} ({} tools)", names.join(", "), set.tools.len());
+        set.tools
+    }
+}
+
 #[derive(clap::Args, Clone)]
 pub struct ModelArgs {
     /// Profile name (looked up in profiles/) or path to a profile TOML.
@@ -328,6 +363,7 @@ impl TeamArgs {
             instructions: agent.config().instructions.clone(),
             events,
             compact_at: agent.config().compact_at,
+            tools: agent.extra_tools().to_vec(),
         })?;
         agent.id = "orchestrator".into();
         agent.set_spend(spend.clone());

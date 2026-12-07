@@ -37,6 +37,8 @@ pub struct TuiArgs {
     pub perms: PermArgs,
     #[command(flatten)]
     pub team: crate::common::TeamArgs,
+    #[command(flatten)]
+    pub mcp: crate::common::McpArgs,
     /// Model requests allowed per message before stopping.
     #[arg(long, default_value_t = 200)]
     pub max_turns: u32,
@@ -116,6 +118,8 @@ pub struct App {
     plan_review: bool,
     /// Mode to return to when a plan is approved.
     mode_before_plan: Mode,
+    /// MCP servers' tools, connected once and given to every agent this session makes.
+    mcp: Vec<std::sync::Arc<dyn kc_tools::Tool>>,
     /// Tasks typed while warming or compacting; run in order when the agent is free.
     pending: Vec<String>,
     open_text: Option<usize>,
@@ -223,6 +227,7 @@ impl App {
             approval: None,
             plan_review: false,
             mode_before_plan: Mode::Default,
+            mcp: Vec::new(),
             pending: Vec::new(),
             open_text: None,
             open_reason: None,
@@ -239,7 +244,7 @@ impl App {
             Some(p) => RunLog::to_file(p)?,
             None => RunLog::none(),
         };
-        let (_, agent) = build_agent(
+        let (_, mut agent) = build_agent(
             &self.root,
             &self.args.model,
             policy,
@@ -248,6 +253,7 @@ impl App {
             log,
             self.args.team.role_note(),
         )?;
+        agent.add_tools(&self.mcp);
         Ok(agent)
     }
 
@@ -1019,6 +1025,7 @@ pub async fn main(
         p.context,
         tx.clone(),
     );
+    app.mcp = args.mcp.connect(&root);
     app.info(format!(
         "Kairos Code {} · {} · {} · /help for commands",
         env!("CARGO_PKG_VERSION"),

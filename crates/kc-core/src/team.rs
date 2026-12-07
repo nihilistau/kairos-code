@@ -55,6 +55,8 @@ pub struct TeamConfig {
     /// Subagents' events, tagged with their id, for printing.
     pub events: Option<mpsc::UnboundedSender<(String, Event)>>,
     pub compact_at: f32,
+    /// Tools beyond the built-ins (MCP servers') that subagents get too.
+    pub tools: Vec<Arc<dyn kc_tools::Tool>>,
 }
 
 pub const ORCHESTRATOR_NOTE: &str = "You are the orchestrator of a small team. Break the task into pieces and \
@@ -205,6 +207,7 @@ impl Team {
             log,
         );
         agent.id = id.clone();
+        agent.add_tools(&self.cfg.tools);
         agent.set_spend(self.cfg.spend.clone());
         if let Some(s) = self.cfg.slots.for_backend(agent.backend()) {
             agent.set_slots(s);
