@@ -255,7 +255,7 @@ pub fn summary(stop: StopReason, t: &Totals) -> String {
         0.0
     };
     format!(
-        "stop: {stop:?} | {} requests | prompt {} ({hit:.0}% cached) | out {} | prefill {:.0}s decode {:.0}s | tools {} ({} errors, {} refused) | repairs {} | cache warnings {} | {:.0}s{}",
+        "stop: {stop:?} | {} requests | prompt {} ({hit:.0}% cached) | out {} | prefill {:.0}s decode {:.0}s | tools {} ({} errors, {} refused, {} repeats) | repairs {} | cache warnings {} | {:.0}s{}",
         t.requests,
         t.prompt_tokens,
         t.completion_tokens,
@@ -264,6 +264,7 @@ pub fn summary(stop: StopReason, t: &Totals) -> String {
         t.tool_calls,
         t.tool_errors,
         t.refused,
+        t.repeats,
         t.repairs,
         t.cache_warnings,
         t.wall_s,

@@ -494,3 +494,39 @@ async fn an_empty_turn_is_not_the_end() {
             .starts_with("Your last turn ended")
     );
 }
+
+#[tokio::test]
+async fn a_repeated_call_with_the_same_result_is_pointed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    let read = || tool_call("read", json!({"path": "a.txt"}), 900, 0);
+    let (url, seen) = serve(vec![
+        read(),
+        read(),
+        tool_call(
+            "edit",
+            json!({"path": "a.txt", "old_string": "one", "new_string": "two"}),
+            900,
+            0,
+        ),
+        read(),
+        answer("Done.", 950, 900),
+    ])
+    .await;
+    let mut a = agent(url, dir.path(), Mode::AcceptEdits, &[], RunLog::none());
+    a.run("Go.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    let last = |i: usize| -> String {
+        seen[i]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(!last(1).contains("exact call"));
+    assert!(last(2).contains("exact call 2 times"), "{}", last(2));
+    // After the edit the file reads differently: no note.
+    assert!(last(4).contains("two") && !last(4).contains("exact call"));
+    assert_eq!(a.totals.repeats, 1);
+}

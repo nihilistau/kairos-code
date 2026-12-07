@@ -212,6 +212,8 @@ pub struct Totals {
     pub tool_errors: u32,
     pub refused: u32,
     pub repairs: u32,
+    /// Tool calls that returned the same as the same call before.
+    pub repeats: u32,
     pub cache_warnings: u32,
     pub compactions: u32,
     pub cost: f64,
@@ -232,6 +234,7 @@ impl Totals {
         self.tool_errors += o.tool_errors;
         self.refused += o.refused;
         self.repairs += o.repairs;
+        self.repeats += o.repeats;
         self.cache_warnings += o.cache_warnings;
         self.compactions += o.compactions;
         self.cost += o.cost;
@@ -265,6 +268,8 @@ pub struct Agent {
     auto_compact_off: bool,
     /// The current task and anything steered into it, kept verbatim across compaction.
     last_task: String,
+    /// Tool calls since the last compaction: call (name and arguments) to (times, hash of the result).
+    calls_seen: std::collections::HashMap<String, (u32, u64)>,
 }
 
 /// Below this many free tokens the loop stops instead of sending another request.
@@ -370,6 +375,7 @@ impl Agent {
             cache_seen: false,
             auto_compact_off: false,
             last_task: String::new(),
+            calls_seen: Default::default(),
         }
     }
 
@@ -797,6 +803,7 @@ impl Agent {
                 && !m.content.is_empty()
                 && self.last_task.ends_with(m.content.as_str())
         });
+        self.calls_seen.clear();
         let todos = self
             .ctx
             .todos
@@ -1095,7 +1102,36 @@ impl Agent {
             ok,
             preview: kc_tools::clip(&text, 2000),
         });
-        text
+        self.note_repeat(name, args, text)
+    }
+
+    /// Small models can circle through the same searches for dozens of turns. When a call returns exactly
+    /// what the same call returned before, say so, which nothing else in the history does.
+    fn note_repeat(&mut self, name: &str, args: &Value, text: String) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut h);
+        let hash = h.finish();
+        let key = format!("{name} {args}");
+        let e = self.calls_seen.entry(key).or_insert((0, hash));
+        if e.1 != hash {
+            *e = (0, hash);
+        }
+        e.0 += 1;
+        let times = e.0;
+        if times < 2 {
+            return text;
+        }
+        self.totals.repeats += 1;
+        self.log.write(
+            "repeat",
+            json!({"tool": name, "args": args, "times": times}),
+        );
+        format!(
+            "{text}\n[You have made this exact call {times} times and got this same result each time; \
+             nothing has changed. Don't look it up again: use what you have to take the next step of the \
+             task (make the edit, run the check) or finish.]"
+        )
     }
 
     /// "Always allow": the rule takes effect now and is written to the project settings.
