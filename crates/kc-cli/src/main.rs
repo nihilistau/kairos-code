@@ -1,4 +1,6 @@
+mod admin;
 mod common;
+mod dashboard;
 mod eval;
 mod run;
 mod serve;
@@ -39,6 +41,12 @@ enum Cmd {
     Mcp(serve::TaskArgs),
     /// Serve tasks over HTTP with server-sent events (and MCP at /mcp), for the Kairos UI.
     Serve(serve::ServeArgs),
+    /// Build a static HTML page of the `kc eval` results over time.
+    Dashboard(dashboard::DashboardArgs),
+    /// List the model profiles kc can use, where each comes from, and whether its key is there.
+    Profiles,
+    /// Check whether a newer kc has been released.
+    Update,
     /// List this project's saved sessions.
     Sessions {
         /// Project folder (default: current folder).
@@ -91,6 +99,9 @@ fn main() -> ExitCode {
         Some(Cmd::Chat(a)) => rt.block_on(tui::main(a, None)),
         Some(Cmd::Resume(a)) => rt.block_on(tui::main(a.tui, Some(a.id))),
         Some(Cmd::Sessions { cwd }) => tui::list_sessions(&cwd),
+        Some(Cmd::Profiles) => admin::profiles(),
+        Some(Cmd::Dashboard(a)) => dashboard::dashboard(a),
+        Some(Cmd::Update) => admin::update(),
         Some(Cmd::Ask(a)) => rt.block_on(ask(a)),
         Some(Cmd::Run(a)) => rt.block_on(run::run(a)),
         Some(Cmd::Eval(a)) => rt.block_on(eval::eval(a)),
@@ -107,8 +118,7 @@ fn main() -> ExitCode {
 }
 
 async fn ask(a: AskArgs) -> Result<(), Box<dyn std::error::Error>> {
-    let path = profile::find(&a.profile)?;
-    let p = Profile::load(&path)?;
+    let p = profile::named(&a.profile)?;
     let backend = Backend::from_profile(&p)?;
 
     let mut question = a.prompt.join(" ");
