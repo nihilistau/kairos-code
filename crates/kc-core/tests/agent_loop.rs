@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{answer, serve, tool_call};
+use common::{answer, chunk, serve, tool_call};
 use kc_config::profile::Dialect;
 use kc_config::settings::{Mode, Settings};
 use kc_core::agent::{Agent, Config, Event, StopReason};
@@ -469,5 +469,28 @@ async fn compaction_that_cannot_help_turns_itself_off() {
             .iter()
             .any(|w| w.contains("automatic compaction is off")),
         "{warnings:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_turn_is_not_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = || chunk(json!({"reasoning_content": "thinking..."}), None) + &answer("", 900, 0);
+    let (url, seen) = serve(vec![empty(), empty(), empty(), answer("Done.", 950, 900)]).await;
+    let mut a = agent(url, dir.path(), Mode::Default, &[], RunLog::none());
+    let stop = a
+        .run("Do it.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    // Two nudges, then the third empty turn is taken as the end.
+    assert_eq!(stop, StopReason::Done);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    let last = seen[1]["messages"].as_array().unwrap().last().unwrap();
+    assert!(
+        last["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("Your last turn ended")
     );
 }

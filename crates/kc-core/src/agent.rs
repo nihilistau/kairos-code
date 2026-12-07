@@ -275,6 +275,9 @@ const SUMMARY_MAX: u32 = 2048;
 /// compaction threshold, so the result is well under it.
 const TAIL_TOKENS: u64 = 8000;
 
+const EMPTY_TURN_NUDGE: &str = "Your last turn ended with no answer and no tool call. Carry on with the task: \
+call a tool, or if the task is done, give your final answer.";
+
 const COMPACT_PROMPT: &str = "Pause the task. The earlier messages are about to be removed to free context, \
 and you will continue from a summary. Write that summary now: the task and every constraint the user gave; \
 what has been done (files created or changed, commands run and what they showed); decisions made and why; the \
@@ -595,6 +598,7 @@ impl Agent {
         on: &mut (dyn FnMut(Event) + Send),
         cancel: &CancellationToken,
     ) -> Result<StopReason, kc_providers::ProviderError> {
+        let mut empty_turns = 0u32;
         Ok(loop {
             if cancel.is_cancelled() {
                 break StopReason::Cancelled;
@@ -673,6 +677,21 @@ impl Agent {
                     continue;
                 }
                 if !self.steer.lock().expect("steer lock").is_empty() {
+                    continue;
+                }
+                // A turn that is all reasoning and then nothing isn't an answer (seen on OpenRouter: 21k
+                // reasoning tokens, empty content). Ask twice before taking it as the end.
+                if self
+                    .messages
+                    .last()
+                    .is_some_and(|m| m.content.trim().is_empty())
+                    && empty_turns < 2
+                {
+                    empty_turns += 1;
+                    on(Event::Warning(
+                        "the model ended its turn with no answer and no tool call; asking it to go on".into(),
+                    ));
+                    self.push(Message::user(EMPTY_TURN_NUDGE));
                     continue;
                 }
                 break StopReason::Done;
