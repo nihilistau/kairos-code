@@ -85,7 +85,12 @@ impl Rule {
             }
             None => (t, None),
         };
-        if tool.is_empty() || !tool.chars().all(|c| c.is_ascii_alphanumeric()) {
+        // Letters and digits; `_` and `-` for MCP tool names (`mcp__server__tool`).
+        if tool.is_empty()
+            || !tool
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
             return Err(SettingsError::Rule(text.to_owned()));
         }
         Ok(Self {

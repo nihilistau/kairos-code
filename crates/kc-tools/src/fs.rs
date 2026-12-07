@@ -8,10 +8,10 @@ const MAX_LINE_CHARS: usize = 2000;
 pub struct Read;
 
 impl Tool for Read {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "read"
     }
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "Read a text file. Lines come back numbered. Use offset/limit for long files (default: first 2000 lines)."
     }
     fn schema(&self) -> Value {
@@ -70,10 +70,10 @@ impl Tool for Read {
 pub struct Write;
 
 impl Tool for Write {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "write"
     }
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "Create or overwrite a file with the given content. Parent folders are created."
     }
     fn schema(&self) -> Value {
@@ -104,10 +104,10 @@ impl Tool for Write {
 pub struct Edit;
 
 impl Tool for Edit {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "edit"
     }
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "Replace exact text in a file. old_string must match exactly once (include surrounding lines to make it unique) unless replace_all is true."
     }
     fn schema(&self) -> Value {

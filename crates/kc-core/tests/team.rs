@@ -104,6 +104,7 @@ async fn orchestrator_delegates_answers_and_gets_a_report() {
         instructions: None,
         events: None,
         compact_at: 0.0,
+        tools: Vec::new(),
     })
     .unwrap();
 
@@ -307,6 +308,7 @@ async fn a_worker_out_of_turns_hands_over() {
         instructions: None,
         events: None,
         compact_at: 0.0,
+        tools: Vec::new(),
     })
     .unwrap();
     let mut cfg = Config::from_profile(&p);

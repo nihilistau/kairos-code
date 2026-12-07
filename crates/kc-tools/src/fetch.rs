@@ -7,10 +7,10 @@ const MAX_OUTPUT: usize = 30_000;
 pub struct Fetch;
 
 impl Tool for Fetch {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "fetch"
     }
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "Fetch a URL (http or https) and return the response body as text. HTML is converted to readable plain text."
     }
     fn schema(&self) -> Value {

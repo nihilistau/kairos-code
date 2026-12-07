@@ -19,10 +19,10 @@ pub enum Status {
 pub struct Todo;
 
 impl Tool for Todo {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "todo"
     }
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "Replace your task list. Use it to plan multi-step work and mark progress (pending, in_progress, completed)."
     }
     fn schema(&self) -> Value {

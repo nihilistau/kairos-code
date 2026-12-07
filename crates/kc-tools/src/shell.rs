@@ -72,10 +72,10 @@ pub fn kill_tree(pid: u32) {
 pub struct Shell;
 
 impl Tool for Shell {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "shell"
     }
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "Run a command in the project folder (PowerShell on Windows, bash elsewhere; set shell to choose). Output is stdout+stderr; long runs are killed at the timeout."
     }
     fn schema(&self) -> Value {

@@ -39,8 +39,8 @@ pub struct Policy {
 }
 
 /// Rule names a tool answers to. `Read` covers every reading tool and `Edit` every writing one.
-fn rule_names(tool: &str) -> &'static [&'static str] {
-    match tool {
+fn rule_names(tool: &str) -> Vec<String> {
+    let fixed: &[&str] = match tool {
         "read" => &["Read"],
         "glob" => &["Read", "Glob"],
         "grep" => &["Read", "Grep"],
@@ -50,7 +50,16 @@ fn rule_names(tool: &str) -> &'static [&'static str] {
         "fetch" => &["Fetch"],
         "todo" => &["Todo"],
         _ => &[],
+    };
+    let mut names: Vec<String> = fixed.iter().map(|s| (*s).to_owned()).collect();
+    // MCP tools are `mcp__<server>__<tool>`: a rule names one tool, or the whole server as `mcp__<server>`.
+    if let Some(rest) = tool.strip_prefix("mcp__") {
+        names.push(tool.to_owned());
+        if let Some((server, _)) = rest.split_once("__") {
+            names.push(format!("mcp__{server}"));
+        }
     }
+    names
 }
 
 impl Policy {
@@ -148,6 +157,10 @@ impl Policy {
             Access::Fetch => Decision::new(
                 Verdict::Ask,
                 "fetches need approval unless a rule allows them",
+            ),
+            Access::Mcp => Decision::new(
+                Verdict::Ask,
+                "MCP tools need approval unless a rule allows them",
             ),
         }
     }
@@ -251,7 +264,7 @@ pub fn split_command(line: &str) -> Vec<String> {
 
 /// A rule that would allow this call, to suggest when a headless run refuses.
 pub fn suggest_rule(tool: &dyn Tool, args: &Value) -> Option<String> {
-    let name = rule_names(tool.name()).first()?;
+    let name = rule_names(tool.name()).into_iter().next()?;
     match tool.access() {
         Access::Exec => {
             let cmd = tool.subject(args)?;
@@ -266,6 +279,7 @@ pub fn suggest_rule(tool: &dyn Tool, args: &Value) -> Option<String> {
         }
         Access::Read | Access::Write => Some(format!("{name}({})", tool.subject(args)?)),
         Access::Fetch => Some(format!("{name}({})", tool.subject(args)?)),
+        Access::Mcp => Some(name),
         Access::Internal => None,
     }
 }
@@ -302,6 +316,52 @@ mod tests {
 
     fn v(p: &Policy, t: &str, args: Value) -> Verdict {
         p.check(tool(t).as_ref(), &args).verdict
+    }
+
+    struct FakeMcp(&'static str);
+
+    impl Tool for FakeMcp {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            ""
+        }
+        fn schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn access(&self) -> Access {
+            Access::Mcp
+        }
+        fn run(&self, _: &Value, _: &kc_tools::Ctx) -> kc_tools::ToolResult {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn mcp_tools_ask_unless_a_rule_names_the_tool_or_server() {
+        let get = FakeMcp("mcp__blender__get_scene");
+        let run = FakeMcp("mcp__blender__run_code");
+        let other = FakeMcp("mcp__godot__run");
+        let check = |p: &Policy, t: &FakeMcp| p.check(t, &json!({})).verdict;
+        let p = policy(Mode::AcceptEdits, &[], &[], &[]);
+        assert_eq!(check(&p, &get), Verdict::Ask);
+        let p = policy(
+            Mode::Default,
+            &["mcp__blender"],
+            &[],
+            &["mcp__blender__run_code"],
+        );
+        assert_eq!(check(&p, &get), Verdict::Allow);
+        assert_eq!(check(&p, &run), Verdict::Deny);
+        assert_eq!(check(&p, &other), Verdict::Ask);
+        let p = policy(Mode::Default, &["mcp__godot__run"], &[], &[]);
+        assert_eq!(check(&p, &other), Verdict::Allow);
+        assert_eq!(check(&p, &get), Verdict::Ask);
+        assert_eq!(
+            suggest_rule(&get, &json!({})).as_deref(),
+            Some("mcp__blender__get_scene")
+        );
     }
 
     #[test]

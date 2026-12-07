@@ -255,6 +255,7 @@ pub struct Agent {
     pub id: String,
     slots: Option<Arc<SlotManager>>,
     async_tools: Vec<Arc<dyn AsyncTool>>,
+    extra_tools: Vec<Arc<dyn Tool>>,
     spend: Option<Arc<Spend>>,
     pub messages: Vec<Message>,
     pub totals: Totals,
@@ -366,6 +367,7 @@ impl Agent {
             id: "main".into(),
             slots: None,
             async_tools: Vec::new(),
+            extra_tools: Vec::new(),
             spend: None,
             messages,
             totals: Totals::default(),
@@ -424,6 +426,18 @@ impl Agent {
         if let Some(s) = &self.slots {
             s.retire(&self.id).await;
         }
+    }
+
+    /// Adds tools beyond the built-in ones (MCP servers'). They are permission-checked like the rest and come
+    /// after the built-ins, so the prefix stays the same from one request to the next.
+    pub fn add_tools(&mut self, tools: &[Arc<dyn Tool>]) {
+        self.tools.extend(tools.iter().cloned());
+        self.extra_tools.extend(tools.iter().cloned());
+    }
+
+    /// The tools added with `add_tools`, for subagents.
+    pub fn extra_tools(&self) -> &[Arc<dyn Tool>] {
+        &self.extra_tools
     }
 
     pub fn add_async_tool(&mut self, t: Arc<dyn AsyncTool>) {

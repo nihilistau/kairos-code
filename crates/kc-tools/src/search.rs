@@ -37,10 +37,10 @@ fn rel(p: &Path, base: &Path) -> String {
 pub struct Glob;
 
 impl Tool for Glob {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "glob"
     }
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "Find files by glob pattern, e.g. **/*.py or src/**/test_*.rs. Respects .gitignore."
     }
     fn schema(&self) -> Value {
@@ -84,10 +84,10 @@ impl Tool for Glob {
 pub struct Grep;
 
 impl Tool for Grep {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "grep"
     }
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "Search file contents with a regex. Returns path:line:text. Narrow with glob (e.g. *.py) or path."
     }
     fn schema(&self) -> Value {

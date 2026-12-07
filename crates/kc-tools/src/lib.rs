@@ -29,6 +29,8 @@ pub enum Access {
     Fetch,
     /// Touches only the agent's own state.
     Internal,
+    /// A tool from an MCP server: anything the server does, so it asks unless a rule allows it.
+    Mcp,
 }
 
 pub struct Ctx {
@@ -73,8 +75,8 @@ pub fn normalize(p: &Path) -> PathBuf {
 pub type ToolResult = Result<String, String>;
 
 pub trait Tool: Send + Sync {
-    fn name(&self) -> &'static str;
-    fn description(&self) -> &'static str;
+    fn name(&self) -> &str;
+    fn description(&self) -> &str;
     /// JSON schema of the arguments.
     fn schema(&self) -> Value;
     fn access(&self) -> Access;
@@ -92,7 +94,7 @@ pub trait Tool: Send + Sync {
                 let url = args.get("url").and_then(Value::as_str)?;
                 fetch::url_host(url)
             }
-            Access::Internal => None,
+            Access::Internal | Access::Mcp => None,
         }
     }
     fn run(&self, args: &Value, ctx: &Ctx) -> ToolResult;
