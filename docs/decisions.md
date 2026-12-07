@@ -441,3 +441,19 @@ files (about 730 lines) are now in `eval/bench` and compiled into `kc`. With no 
 temp folder outside the run folder, behind the same deny rule the external folder had, so the agent can't read
 the tests. `--bench` still points at another benchmark. The original folder keeps its own runner scripts and
 results; only what kc needs came across.
+
+## 2026-12-08 — The engine builds against the private core, locally, for now
+kairos-engine's CUDA code calls functions that only the private `shannon-prime-kairos/core` has; the
+public `shannon-prime-system` submodule is nine files behind it, so a clone of kairos-engine (or of this
+fork) can't build the CUDA backend. The source tree builds because `engine/lib/shannon-prime-system` there is a
+junction to `../core`. Here the private core's files are copied over the submodule's working tree (a junction
+breaks git, since the core has its own `.git` file), and nothing about it is committed: the pointer still
+names the public commit. Fixing it properly means publishing the core changes to `shannon-prime-system` (or
+pointing the submodule elsewhere), which is the owner's call. After copying, delete `build-cpu` and
+`build-host-cuda-backend`: the copied files keep their older timestamps, so ninja won't rebuild from them.
+
+## 2026-12-08 — The engine bench reads each server's own timings
+`bench/bench.py` sends the llama.cpp bench's exact requests and records what the server says about itself:
+llama-server's `timings`, which is what `bench.ps1` recorded, and sp-daemon's `TURN-PHASE` log lines (prefill
+tokens and milliseconds, decode tokens and tok/s), since its `/v1/chat` stream carries no counts. Client-side
+timing would add HTTP and SSE overhead to one side's numbers and not the other's in the same way.
