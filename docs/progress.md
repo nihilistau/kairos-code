@@ -92,4 +92,15 @@
   messages at 3 characters a token), stops only when under 4096 tokens are left, and cuts `max_tokens` to the
   room that remains. Not re-measured yet. Steps 3 and 4 will still run out of room on this task until
   compaction (M3).
-- Next: re-run the local eval with the fix, then M3.
+- Re-run with the fix (15:39): **74/75** in **3958 s** (66 min), all four steps ran. 108 requests, 106 tool
+  calls, 0 errors, 0 repairs, 0 cache warnings, 64k output tokens, 6.93M prompt tokens (99% cached); prefill
+  554 s, decode 3351 s. Plan 694 s, implement 1580 s (hit the 60-turn limit), tests 1638 s, review 46 s (stopped
+  with the window full). The one failure: `=1="1"` returned `#VALUE!` instead of 0.
+
+  | Run | Hidden tests | Wall | Requests | Output | Steps |
+  |---|---|---|---|---|---|
+  | before the fix | 73/75 | 4519 s | 59 | 82k | Done / ContextFull / ContextFull / ContextFull |
+  | after the fix | 74/75 | 3958 s | 108 | 64k | Done / MaxTurns / Done / ContextFull |
+
+- Next: M3. Compaction is what the review step needs; the 60-turn limit per step may also want raising for
+  local runs.
