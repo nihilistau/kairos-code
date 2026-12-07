@@ -383,8 +383,8 @@
 - kairos-code-engine builds on Windows: the math core (MinGW gcc 15.2), the CUDA kernels (CUDA 13.2, VS2019
   host compiler, sm_75), then `sp-daemon` with `wire_cuda_backend`. It only builds against the private
   core (`shannon-prime-kairos/core`): the public `shannon-prime-system` submodule lacks
-  `sp_matmul_register_ext` and `sp_moe_register_ext`, which the CUDA code calls, and `qwen36_*` symbols the
-  daemon links (see decisions).
+  `sp_matmul_register_ext` and `sp_moe_register_ext`, which the CUDA code calls, and `qwen36_state_new`,
+  `qwen36_step` and `sp_model_to_gemma4_moe`, which the daemon links (see decisions).
 - `bench/bench.py` in the engine repo sends the llama.cpp bench's requests (warm-up, 128-token count, two
   256-token stories, a ~4k-token summarise) to llama-server or sp-daemon and reads each server's own
   timings; `bench/run-daemon.ps1` starts the daemon with an env file of engine settings.
