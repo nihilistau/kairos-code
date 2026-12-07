@@ -291,3 +291,17 @@ saved with `POST /slots/0?action=save` and the incoming agent's is restored if i
 `--slot-save-path` on the server. The first failed save turns parking off for the run, and agents re-prefill
 instead. After a handover with nothing to restore, the agent skips its cache check for that request, because a
 cold slot is expected there and isn't a bug. Cloud backends have no slot server and run in parallel.
+
+## 2026-12-08 — A second hidden suite for edge cases, scored apart
+75/75 turned out not to mean correct: reading the local team run's code found `ROUND(1250,-2)` returning 1250
+and a long formula crashing `get()`. `test-project/scoring/test_edge.py` (74 cases) tests what SPEC.md pins down
+but `test_hidden.py` doesn't reach: negative ROUND digits, crashes on odd powers and overflow, text-vs-number
+comparison both ways, 3,000-cell cycles and chains through ranges, CSV quoting in the CLI. Cases the spec leaves
+open are left out (a cycle through IF's unchosen branch, how `1e-7` or an empty ROUND argument behaves). It is a
+separate score (`edge_passed`, `edge_total` in `results.csv`) so the 75-test column stays comparable with every
+earlier row. Two Claude Code baseline runs pass all 74, so every case can be met.
+
+## 2026-12-08 — A finished agent's KV is dropped, not parked
+A subagent that has finished will never use the slot again. Saving its KV on the next handover cost 10 s and a
+3 GB file in the first parked run. The team now retires an agent when its task ends, and the next handover skips
+the save (counted as `dropped`).
