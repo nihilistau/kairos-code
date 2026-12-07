@@ -10,9 +10,15 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(clap::Args)]
 pub struct RunArgs {
-    /// The task.
-    #[arg(short, long, default_value = "")]
-    pub prompt: String,
+    /// The task. Repeat to run several tasks one after another in the same session.
+    #[arg(short, long)]
+    pub prompt: Vec<String>,
+    /// Read tasks from a file, separated by lines holding only `---`; they run after any -p tasks.
+    #[arg(long)]
+    pub prompt_file: Option<PathBuf>,
+    /// Continue a saved session (number from `kc sessions`, id, or id prefix; `last` for the latest).
+    #[arg(long)]
+    pub resume: Option<String>,
     /// Project folder the agent works in (default: current folder).
     #[arg(long)]
     pub cwd: Option<PathBuf>,
@@ -146,10 +152,23 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
         eprint!("{}", settings_view(&a, &root)?);
         return Ok(());
     }
-    if a.prompt.trim().is_empty() {
-        return Err("give the task with -p".into());
+    let mut tasks: Vec<String> = a.prompt.iter().map(|t| t.trim().to_owned()).collect();
+    if let Some(f) = &a.prompt_file {
+        let text = std::fs::read_to_string(f)?;
+        tasks.extend(split_tasks(&text));
     }
-    if !a.no_session
+    tasks.retain(|t| !t.is_empty());
+    if tasks.is_empty() {
+        return Err("give the task with -p (or --prompt-file)".into());
+    }
+    if let Some(key) = &a.resume {
+        let key = (key != "last").then_some(key.as_str());
+        let path = crate::tui::find_session(&root, key)?;
+        let d = kc_core::session::load(&path)?;
+        eprintln!("resuming session {} ({} messages)", d.id, d.messages.len());
+        agent.resume(d.messages);
+        agent.attach_session(kc_core::session::SessionStore::reopen(&path)?, false);
+    } else if !a.no_session
         && let Some(dir) = crate::tui::sessions_dir(&root)
     {
         let store = kc_core::session::SessionStore::create(&dir, &root, &p.name)?;
@@ -164,12 +183,37 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let mut printer = Printer::new(a.show_reasoning);
-    let stop = agent
-        .run(&a.prompt, &mut |e| printer.event(e), &cancel)
-        .await?;
-    println!();
-    eprintln!("{}", summary(stop, &agent.totals));
+    let n = tasks.len();
+    for (i, task) in tasks.iter().enumerate() {
+        if n > 1 {
+            eprintln!("\n== task {}/{n}: {}", i + 1, crate::common_short(task));
+        }
+        let stop = agent.run(task, &mut |e| printer.event(e), &cancel).await?;
+        println!();
+        eprintln!("{}", summary(stop, &agent.totals));
+        if stop == StopReason::Cancelled {
+            break;
+        }
+    }
     Ok(())
+}
+
+/// Tasks in a file, separated by lines holding only `---`.
+fn split_tasks(text: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    for line in text.lines() {
+        if line.trim() == "---" {
+            out.push(String::new());
+        } else {
+            let cur = out.last_mut().expect("one task");
+            cur.push_str(line);
+            cur.push('\n');
+        }
+    }
+    out.into_iter()
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty())
+        .collect()
 }
 
 pub fn summary(stop: StopReason, t: &Totals) -> String {
@@ -205,19 +249,22 @@ fn settings_view(
 ) -> Result<String, Box<dyn std::error::Error>> {
     let p = a.perms.policy(root)?;
     let s = &p.settings;
-    let mut out = format!(
-        "settings files: {:?}
-",
-        s.files
-    );
+    let mut out = format!("settings files: {:?}\n", s.files);
     for (label, rules) in [("allow", &s.allow), ("ask", &s.ask), ("deny", &s.deny)] {
         for r in rules {
-            out.push_str(&format!(
-                "{label:<5} {r}  ({})
-",
-                r.source
-            ));
+            out.push_str(&format!("{label:<5} {r}  ({})\n", r.source));
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tasks_split_on_dashes() {
+        assert_eq!(
+            super::split_tasks("one\nline two\n---\n\n---\nthree\n"),
+            ["one\nline two", "three"]
+        );
+    }
 }
