@@ -363,3 +363,36 @@ UI Automation is COM; its objects belong to the thread that made them. A worker 
 object and the element ids of the last tree, and tools send it jobs over a channel (45 s timeout, for a hung
 app). Element ids are numbers in the last `desktop_tree` output; a subtree read adds ids rather than
 resetting them.
+
+## 2026-12-08 — Blender and Godot through their command lines, one fresh process per call
+Both apps run headless from the command line, so the bridges are tools that start them: `blender -b
+--factory-startup --python` and `godot --headless --path`. No add-on or editor plugin sits in a live session.
+Every call starts clean, so a result doesn't depend on what an earlier call left in memory or on the user's
+add-ons and preferences. State lives in files the agent can read: the .blend, the .tscn and .gd files. Blender
+starts in under a second and Godot in about half a second, which is cheap next to a model request. A live
+socket into a running editor (the plan's "optional" part) is left for when a task needs the user's open
+session.
+
+## 2026-12-08 — Godot's log is the result, read and folded
+Godot exits 0 when a script fails, and a runtime error repeats every frame. So the tools parse its output:
+each `ERROR:` / `SCRIPT ERROR:` / `WARNING:` and its indented lines is one issue; a repeat of the same issue
+adds to its count instead of the output; the banner, import progress and movie-maker report are dropped. The
+tool's last line says how many errors and warnings there were. Runs use `--fixed-fps 60`. Without it a
+headless frame takes no time and physics falls behind: 120 frames ran 48 physics steps, and the first agent run
+couldn't make a coin pickup fire in its own test. A project is re-imported (`--import`, about 5 s) only when
+a file is newer than the last import, since `class_name`s don't resolve without one. A `script` run (a
+SceneTree test) has no frame cap and runs until it quits. With the cap, the first agent run spent half its
+requests on tests cut off at 300 frames.
+
+## 2026-12-08 — Renders and frames are checked by asking the vision model
+`blender_render` and `godot_capture` write a PNG and, given a `question`, send it to the vision profile like
+`desktop_look` does; `image_look` does the same for any image file. The agent asks what it meant to make, so
+the check is about its intent and not "describe this". In the first Godot run the check caught a coin spawned
+on the player (the score started at 1). Godot frames come from the movie maker (`--write-movie`), with the
+window off-screen, since headless Godot doesn't render.
+
+## 2026-12-08 — Blender and Godot runs ask, like shell commands
+A Blender or Godot run executes the agent's code with the user's rights, the same as a shell command, so the
+tools are `Exec` and ask unless a rule allows them. The rules are bare names, `Blender` and `Godot`: the code
+is the call's argument, so a pattern on it would mean little, and there's no command line to match. Plan mode
+refuses them. `image_look` reads a file, so it falls under `Read`.

@@ -6,3 +6,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+kc-desktop = { path = "../kc-desktop" }
+kc-tools = { path = "../kc-tools" }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3.27.0"

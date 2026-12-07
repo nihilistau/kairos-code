@@ -9,7 +9,7 @@ mod search;
 mod shell;
 mod todo;
 
-pub use shell::{ShellKind, kill_tree};
+pub use shell::{Captured, ShellKind, kill_tree, run_captured};
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};

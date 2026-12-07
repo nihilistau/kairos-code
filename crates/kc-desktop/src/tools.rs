@@ -2,8 +2,6 @@
 
 use crate::Vision;
 use crate::win::{Action, Capture, desktop};
-use base64::Engine as _;
-use kc_providers::{ChatRequest, Image, Message, ReasoningControl};
 use kc_tools::{Access, Ctx, Tool, ToolResult};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -11,15 +9,13 @@ use std::time::Duration;
 
 const MAX_SIDE: u32 = 1280;
 
-pub fn all(vision: Option<Vision>) -> Vec<Arc<dyn Tool>> {
+pub fn all(vision: Option<Arc<Vision>>) -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(Windows),
         Arc::new(Tree),
         Arc::new(Act),
         Arc::new(Launch),
-        Arc::new(Look {
-            vision: vision.map(Arc::new),
-        }),
+        Arc::new(Look { vision }),
     ]
 }
 
@@ -245,31 +241,10 @@ impl Tool for Look {
              of this image.\n\nQuestion: {question}",
             cap.label, cap.width, cap.height
         );
-        let mut msg = Message::user(prompt);
-        msg.images.push(Image {
-            media_type: "image/png".into(),
-            data: base64::engine::general_purpose::STANDARD.encode(&cap.png),
-        });
-        let req = ChatRequest {
-            messages: vec![msg],
-            max_tokens: Some(vision.max_tokens),
-            reasoning: ReasoningControl::default(),
-            ..ChatRequest::default()
-        };
-        let backend = vision.backend.clone();
-        let rt = tokio::runtime::Handle::try_current()
-            .map_err(|_| "desktop_look needs the async runtime".to_string())?;
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let done = rt
-            .block_on(async move { backend.chat(&req, &mut |_| {}, &cancel).await })
-            .map_err(|err| format!("vision model {}: {err}", vision.name))?;
-        let answer = done.message.content.trim();
-        if answer.is_empty() {
-            return Err(format!("vision model {} gave no answer", vision.name));
-        }
+        let (answer, tokens) = vision.ask(prompt, &cap.png)?;
         Ok(format!(
-            "[{} via {}, {}x{}, {} prompt tokens]\n{answer}",
-            cap.label, vision.name, cap.width, cap.height, done.usage.prompt_tokens
+            "[{} via {}, {}x{}, {tokens} prompt tokens]\n{answer}",
+            cap.label, vision.name, cap.width, cap.height
         ))
     }
 }

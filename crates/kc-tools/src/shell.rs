@@ -69,6 +69,86 @@ pub fn kill_tree(pid: u32) {
     }
 }
 
+/// What a finished (or killed) process printed.
+pub struct Captured {
+    /// stdout and stderr interleaved as they arrived, with CRLF as LF and escape codes stripped.
+    pub output: String,
+    /// `None` when it was killed at the timeout.
+    pub status: Option<std::process::ExitStatus>,
+    pub secs: f64,
+}
+
+/// Runs a command with no stdin, capturing stdout and stderr together, and kills its whole process tree at
+/// the timeout.
+pub fn run_captured(mut cmd: Command, timeout: Duration) -> Result<Captured, String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let readers: Vec<_> = [
+        child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|mut r| {
+        let buf = buf.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 8192];
+            while let Ok(n) = r.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                buf.lock()
+                    .expect("output lock")
+                    .extend_from_slice(&chunk[..n]);
+            }
+        })
+    })
+    .collect();
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if start.elapsed() >= timeout => {
+                kill_tree(child.id());
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => {
+                kill_tree(child.id());
+                return Err(format!("waiting for the process: {e}"));
+            }
+        }
+    };
+    // Readers end when every process holding the pipes is gone; don't wait forever on stragglers.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    for r in readers {
+        while !r.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let out = String::from_utf8_lossy(&buf.lock().expect("output lock")).replace("\r\n", "\n");
+    Ok(Captured {
+        output: strip_ansi(&out),
+        status,
+        secs: start.elapsed().as_secs_f64(),
+    })
+}
+
 pub struct Shell;
 
 impl Tool for Shell {
@@ -99,70 +179,11 @@ impl Tool for Shell {
             Duration::from_secs(s.clamp(1, 1800))
         });
         let mut cmd = kind.command(line);
-        cmd.current_dir(&ctx.root)
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("could not start {kind:?}: {e}"))?;
-        let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let readers: Vec<_> = [
-            child
-                .stdout
-                .take()
-                .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
-            child
-                .stderr
-                .take()
-                .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|mut r| {
-            let buf = buf.clone();
-            std::thread::spawn(move || {
-                let mut chunk = [0u8; 8192];
-                while let Ok(n) = r.read(&mut chunk) {
-                    if n == 0 {
-                        break;
-                    }
-                    buf.lock()
-                        .expect("output lock")
-                        .extend_from_slice(&chunk[..n]);
-                }
-            })
-        })
-        .collect();
-        let start = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break Some(s),
-                Ok(None) if start.elapsed() >= timeout => {
-                    kill_tree(child.id());
-                    let _ = child.wait();
-                    break None;
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                Err(e) => return Err(format!("waiting for the command: {e}")),
-            }
-        };
-        // Readers end when every process holding the pipes is gone; don't wait forever on stragglers.
-        let deadline = Instant::now() + Duration::from_secs(2);
-        for r in readers {
-            while !r.is_finished() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-        let out = String::from_utf8_lossy(&buf.lock().expect("output lock")).replace("\r\n", "\n");
-        let out = crate::clip(strip_ansi(&out).trim_end(), MAX_OUTPUT);
-        let secs = start.elapsed().as_secs_f64();
+        cmd.current_dir(&ctx.root).env("NO_COLOR", "1");
+        let done =
+            run_captured(cmd, timeout).map_err(|e| format!("could not start {kind:?}: {e}"))?;
+        let (out, status, secs) = (done.output, done.status, done.secs);
+        let out = crate::clip(out.trim_end(), MAX_OUTPUT);
         Ok(match status {
             None => format!("{out}\n[killed after {}s timeout]", timeout.as_secs()),
             Some(s) if s.success() => {

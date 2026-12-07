@@ -286,3 +286,44 @@
   name gets a list of the valid ones instead of the parser's "Error Input Format".
 - Not done: the local model hasn't run the task (llama-server is off); vision tokens aren't in the run totals.
 - Released as 0.0.7. Next: M7 (Blender and Godot).
+
+## 2026-12-08 — M7 Blender and Godot
+- `kc-apps`: `blender_run` (bpy script, headless, factory settings), `blender_render` (a .blend's camera view
+  to PNG), `godot_check` (parse every GDScript file), `godot_run` (headless at a fixed 60 fps; the main scene
+  for N frames, or a SceneTree test script until it quits; errors and warnings parsed and folded),
+  `godot_capture` (a rendered frame from the movie maker, window off-screen), `image_look`. Renders and frames
+  take a `question` for the vision profile. `--apps` loads them (in `kc run`, the TUI and `kc serve`); the apps
+  are found through `KC_BLENDER` / `KC_GODOT`, `PATH`, or `Program Files` (newest version). Rules: `Blender`,
+  `Godot`. Installed for this: Godot 4.7.2 (SHA-512 checked) at `D:\Program Files\Godot`.
+- The shell tool's process runner (timeout, process-tree kill) is now `kc_tools::run_captured`, shared with
+  the app tools; `Vision::ask` moved into kc-desktop's portable part so the apps use it on any OS.
+- Tool tests against the real apps, no model (`cargo test -p kc-apps -- --ignored`): a raising script comes
+  back with its traceback and exit 3, a scene saves and renders (about 2 s at 320x180), a class_name script
+  resolves after the automatic import, a runtime error repeated every frame shows once with a count, a parse
+  error names its file and line, and a frame saves as PNG.
+- Found on the way:
+  - Blender writes a render whose output path is bare and relative (`scene.png`) under the drive root, not
+    the working folder. An agent run left a `C:\scene.png` that way. A prelude now makes such paths
+    absolute against the working folder.
+  - Headless Godot ran 48 physics steps in 120 frames, so the agent's pickup test didn't fire; `--fixed-fps
+    60` makes it one step a frame (and faster).
+  - The default 300-frame cap cut off the agent's own test scripts; scripts now run until they quit.
+- The one-prompt tasks (`crates/kc-cli/tests/apps_task.rs`, `--ignored`, `-P openrouter-qwen4-35b-a3b`,
+  which also reads the images), each checked by the test itself:
+  - Blender ("a grey ground plane, a red cube resting on it, a yellow sphere beside the cube, a light, and a
+    camera"; the test reads the .blend's meshes, camera and material colours and the PNG): **5/5**. Four
+    rounds took 3-4 requests and 14-22 s, about $0.001 each. One took 9 requests and 57 s; it lost its first
+    render to the drive-root bug, before the fix. Every round asked the vision model about its render.
+  - Godot ("a square moved with the arrow keys, coins to collect, a label with the score"; the test parses
+    the scripts, runs the main scene for 300 frames with no errors allowed, and holds `ui_right` to see
+    something move): before the frame-rate fix 1/1 in 38 requests; after it, at a 40-request cap 3/4 (the
+    failure ran out of requests mid-edit, others used 19-40), at a 60-request cap **3/3**, 15-29 requests,
+    47-215 s, $0.003-0.005. The agents wrote their own SceneTree tests and checked a frame with the vision
+    model, which caught two real bugs (a coin spawned on the player; "You win!" showing before any coin
+    spawned).
+- `--apps` adds 6 tools and about 1150 tokens to the fixed prefix (1102 → 2251); with `--desktop` too, 2930.
+- Linux: builds and the suite passes under WSL (Linux clippy runs in CI). The tools work wherever the apps
+  run, but have only been run on Windows.
+- Not done: a live socket into a running Blender or Godot editor (the plan's optional part); the local model
+  hasn't run the tasks (llama-server is off); vision tokens still aren't in the run totals.
+- Released as 0.0.8. Next: M8 (polish).

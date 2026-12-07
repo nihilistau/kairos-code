@@ -40,28 +40,59 @@ impl McpArgs {
     }
 }
 
-/// Computer use (Windows): the desktop tools, and the model that reads screenshots.
+/// Computer use (Windows), the Blender and Godot bridges, and the model that reads screenshots and renders.
 #[derive(clap::Args, Clone, Default)]
 pub struct DesktopArgs {
     /// Give the agent the desktop: windows, UI Automation trees, clicks and keys, launching apps. Each app
     /// still needs permission (`Screen(app)` to look, `Desktop(app)` to act).
     #[arg(long)]
     pub desktop: bool,
-    /// Profile that reads screenshots for `desktop_look` (default: the main profile, if it has `vision = true`).
+    /// Give the agent Blender and Godot (whichever is installed; `KC_BLENDER` / `KC_GODOT` point at them):
+    /// headless scripts, renders, runs and checks. Runs ask unless a `Blender` / `Godot` rule allows them.
+    #[arg(long)]
+    pub apps: bool,
+    /// Profile that reads screenshots and renders (default: the main profile, if it has `vision = true`).
     #[arg(long, value_name = "PROFILE")]
     pub vision: Option<String>,
 }
 
 impl DesktopArgs {
     pub fn tools(&self, main: &Profile) -> Vec<std::sync::Arc<dyn kc_tools::Tool>> {
-        if !self.desktop {
-            return Vec::new();
-        }
-        if !kc_desktop::supported() {
+        let desktop = self.desktop && kc_desktop::supported();
+        if self.desktop && !desktop {
             eprintln!("warning: --desktop needs Windows; no desktop tools");
+        }
+        if !desktop && !self.apps {
             return Vec::new();
         }
-        let vision = match self.vision.as_deref() {
+        let vision = self.vision(main).map(std::sync::Arc::new);
+        let reader = vision
+            .as_ref()
+            .map_or("nobody (no vision profile)", |v| v.name.as_str())
+            .to_owned();
+        let mut tools = Vec::new();
+        if desktop {
+            eprintln!("Desktop: on; screenshots read by {reader}");
+            tools.extend(kc_desktop::tools(vision.clone()));
+        }
+        if self.apps {
+            let apps = kc_apps::Apps::find();
+            let show = |p: &Option<std::path::PathBuf>| {
+                p.as_ref()
+                    .map_or("not found".to_owned(), |p| p.display().to_string())
+            };
+            eprintln!(
+                "Apps: Blender {}; Godot {}; images read by {reader}",
+                show(&apps.blender),
+                show(&apps.godot)
+            );
+            tools.extend(kc_apps::tools(&apps, vision));
+        }
+        tools
+    }
+
+    fn vision(&self, main: &Profile) -> Option<kc_desktop::Vision> {
+        let profile = match self.vision.as_deref() {
             Some(name) => match profile::find(name)
                 .map_err(|e| e.to_string())
                 .and_then(|path| Profile::load(&path).map_err(|e| e.to_string()))
@@ -73,25 +104,18 @@ impl DesktopArgs {
                 }
             },
             None => main.vision.then(|| main.clone()),
-        };
-        let vision = vision.and_then(|p| match Backend::from_profile(&p) {
+        }?;
+        match Backend::from_profile(&profile) {
             Ok(b) => Some(kc_desktop::Vision {
                 backend: std::sync::Arc::new(b),
-                name: p.name.clone(),
+                name: profile.name.clone(),
                 max_tokens: 1500,
             }),
             Err(e) => {
-                eprintln!("warning: vision profile {}: {e}", p.name);
+                eprintln!("warning: vision profile {}: {e}", profile.name);
                 None
             }
-        });
-        eprintln!(
-            "Desktop: on; screenshots read by {}",
-            vision
-                .as_ref()
-                .map_or("nobody (no vision profile)", |v| v.name.as_str())
-        );
-        kc_desktop::tools(vision)
+        }
     }
 }
 

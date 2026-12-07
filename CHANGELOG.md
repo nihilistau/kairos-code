@@ -9,6 +9,18 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+## 0.0.8 — 2026-12-08 — M7 Blender and Godot
+- `--apps` (in `kc run`, the TUI and `kc serve`) gives the agent Blender and Godot, whichever is installed
+  (found through `KC_BLENDER` / `KC_GODOT`, `PATH`, or `Program Files`):
+  - `blender_run` runs a bpy script headless with factory settings; `blender_render` renders a .blend's camera
+    view to PNG.
+  - `godot_check` parses every GDScript file; `godot_run` runs a project or a SceneTree test script headless
+    at a fixed 60 fps and reports its errors and warnings, repeats folded; `godot_capture` saves a rendered
+    frame.
+  - Renders and frames can be checked by the vision model (`question`); `image_look` asks about any image.
+- Permission rules `Blender` and `Godot`; the runs ask until one allows them.
+- `--vision` now serves `--apps` as well as `--desktop`.
+
 ## 0.0.7 — 2026-12-08 — M6 computer use (Windows)
 - `--desktop` (in `kc run`, the TUI and `kc serve`) gives the agent the desktop: `desktop_windows`,
   `desktop_tree` (the UI Automation tree as text, with element ids and state), `desktop_act`, `desktop_launch`

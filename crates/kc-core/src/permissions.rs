@@ -52,6 +52,10 @@ fn rule_names(tool: &str) -> Vec<String> {
         // `Screen(app)` lets the agent look at an app; `Desktop(app)` lets it act on it, and look too.
         "desktop_windows" | "desktop_tree" | "desktop_look" => &["Screen", "Desktop"],
         "desktop_act" | "desktop_launch" => &["Desktop"],
+        // They run the agent's code inside the app, so a bare `Blender` / `Godot` allows them all.
+        "blender_run" | "blender_render" => &["Blender"],
+        "godot_check" | "godot_run" | "godot_capture" => &["Godot"],
+        "image_look" => &["Read"],
         _ => &[],
     };
     let mut names: Vec<String> = fixed.iter().map(|s| (*s).to_owned()).collect();
@@ -342,7 +346,10 @@ pub fn suggest_rule(tool: &dyn Tool, args: &Value) -> Option<String> {
     let name = rule_names(tool.name()).into_iter().next()?;
     match tool.access() {
         Access::Exec => {
-            let cmd = tool.subject(args)?;
+            // A tool that runs code without a command line (Blender, Godot) has one rule for all of it.
+            let Some(cmd) = tool.subject(args) else {
+                return Some(name);
+            };
             let first = split_command(&cmd).into_iter().next()?;
             let mut w = first.split_whitespace();
             let prefix = match (w.next(), w.next()) {
@@ -523,6 +530,24 @@ mod tests {
             suggest_rule(&tree, &json!({})).as_deref(),
             Some("Screen(*)")
         );
+    }
+
+    #[test]
+    fn app_runs_ask_until_a_bare_rule_allows_them() {
+        let render = FakeDesktop("blender_render", Access::Exec);
+        let run = FakeDesktop("godot_run", Access::Exec);
+        let args = json!({});
+        let p = policy(Mode::AcceptEdits, &[], &[], &[]);
+        assert_eq!(p.check(&render, &args).verdict, Verdict::Ask);
+        assert_eq!(suggest_rule(&render, &args).as_deref(), Some("Blender"));
+        assert_eq!(suggest_rule(&run, &args).as_deref(), Some("Godot"));
+        let p = policy(Mode::Default, &["Blender", "Shell"], &[], &[]);
+        assert_eq!(p.check(&render, &args).verdict, Verdict::Allow);
+        assert_eq!(p.check(&run, &args).verdict, Verdict::Ask);
+        let p = policy(Mode::Default, &["Godot"], &[], &["Godot"]);
+        assert_eq!(p.check(&run, &args).verdict, Verdict::Deny);
+        let p = policy(Mode::Plan, &["Godot"], &[], &[]);
+        assert_eq!(p.check(&run, &args).verdict, Verdict::Deny);
     }
 
     #[test]
