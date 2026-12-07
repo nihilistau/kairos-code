@@ -44,7 +44,7 @@ enum Cmd {
     /// Build a static HTML page of the `kc eval` results over time.
     Dashboard(dashboard::DashboardArgs),
     /// List the model profiles kc can use, where each comes from, and whether its key is there.
-    Profiles,
+    Profiles(ProfilesArgs),
     /// Check whether a newer kc has been released.
     Update,
     /// List this project's saved sessions.
@@ -53,6 +53,13 @@ enum Cmd {
         #[arg(long)]
         cwd: Option<std::path::PathBuf>,
     },
+}
+
+#[derive(clap::Args)]
+struct ProfilesArgs {
+    /// Print one JSON array instead of the table. The key itself is never in it.
+    #[arg(long)]
+    json: bool,
 }
 
 /// First line of a prompt, shortened, for step headers.
@@ -99,7 +106,7 @@ fn main() -> ExitCode {
         Some(Cmd::Chat(a)) => rt.block_on(tui::main(a, None)),
         Some(Cmd::Resume(a)) => rt.block_on(tui::main(a.tui, Some(a.id))),
         Some(Cmd::Sessions { cwd }) => tui::list_sessions(&cwd),
-        Some(Cmd::Profiles) => admin::profiles(),
+        Some(Cmd::Profiles(a)) => admin::profiles(a.json),
         Some(Cmd::Dashboard(a)) => dashboard::dashboard(a),
         Some(Cmd::Update) => admin::update(),
         Some(Cmd::Ask(a)) => rt.block_on(ask(a)),
