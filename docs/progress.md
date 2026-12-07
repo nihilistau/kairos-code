@@ -358,6 +358,8 @@
   - `eval::tests::scores_a_python_run` failed once under load and passed on reruns; watching it.
 - Not done: the done-when (a fresh machine installs and passes `kc eval` with a local model from the README
   alone) isn't checked. llama-server is off on this machine, the README comes with 0.1, and the eval tasks
-  live in a separate benchmark folder (test-project) that isn't in this repo. The shipped OpenRouter profiles
-  also name a key file path on this machine; the env var works anywhere.
+  live in a separate benchmark folder (test-project) that isn't in this repo.
+- The OpenRouter profiles named a key file on this machine; they now read `~/.kairos-code/keys/openrouter.txt`
+  (or `OPENROUTER_API_KEY`). One request through the new path: 0.9 s, $0.00001. `kc ask` now takes `-P`
+  like the other commands.
 - Released as 0.0.9. Next: 0.1.0 (READMEs, the fresh-machine check).

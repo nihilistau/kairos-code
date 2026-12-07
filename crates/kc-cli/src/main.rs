@@ -73,7 +73,14 @@ struct AskArgs {
     #[arg(required = true)]
     prompt: Vec<String>,
     /// Profile name (looked up in profiles/) or path to a profile TOML.
-    #[arg(short, long, default_value = "qwen4-35b-local", env = "KC_PROFILE")]
+    // `-P` like every other command; `-p` still works, since ask had it first.
+    #[arg(
+        short = 'P',
+        short_alias = 'p',
+        long,
+        default_value = "qwen4-35b-local",
+        env = "KC_PROFILE"
+    )]
     profile: String,
     /// Turn thinking on (overrides the profile).
     #[arg(long, conflicts_with = "no_think")]

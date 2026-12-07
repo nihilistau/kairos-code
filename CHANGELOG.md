@@ -19,7 +19,9 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 - Permission rules: `Shell(cargo *)` means the same as `Shell(cargo:*)`; a pipeline's output filters
   (`Select-Object -Last N`, `head`, `tail`, `wc`, `Out-String`) need no rule of their own.
 - `write` reports the old and new line counts, and keeps a copy when a rewrite drops most of a file.
-- A key file path in a profile can start with `~`.
+- A key file path in a profile can start with `~`. The OpenRouter profiles read
+  `~/.kairos-code/keys/openrouter.txt` (or `OPENROUTER_API_KEY`), so they work on any machine.
+- `kc ask` takes the profile as `-P`, like the other commands (`-p` still works).
 - Docs: `docs/profiles.md` and `docs/api.md` (the `kc serve` HTTP API and `kc mcp`).
 
 ## 0.0.8 — 2026-12-08 — M7 Blender and Godot
