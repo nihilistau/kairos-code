@@ -59,6 +59,8 @@ impl Drop for Client {
             } = &mut *c
         {
             kc_tools::kill_tree(child.id());
+            // In case the tree kill missed it: waiting on a live server whose stdin we still hold would hang.
+            let _ = child.kill();
             let _ = child.wait();
         }
     }
@@ -293,6 +295,12 @@ fn spawn(
             .stderr(Stdio::null());
         if let Some(d) = cwd {
             c.current_dir(d);
+        }
+        // Its own process group, so `kill_tree` (which kills the group) reaches it and its children.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            c.process_group(0);
         }
         c
     };
