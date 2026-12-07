@@ -1,0 +1,15 @@
+[package]
+name = "kc-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kc-core = { version = "0.1.0", path = "../kc-core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+reqwest = { version = "0.13.5", features = ["json"], default-features = false }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }

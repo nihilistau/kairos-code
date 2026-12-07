@@ -1,0 +1,18 @@
+# OpenRouter: deepseek/deepseek-v4.1-flash, one of the test-project benchmark models.
+name = "openrouter-deepseek-v4.1-flash"
+backend = "openai-compat"
+base_url = "https://openrouter.ai/api/v1"
+model = "deepseek/deepseek-v4.1-flash"
+context = 1048576               # OpenRouter /models, 2026-12-07
+
+[key]
+env = "OPENROUTER_API_KEY"
+file = 'D:\Files\Projects\test-project\openrouter.txt'
+
+[reasoning]
+thinking = false   # benchmark: no-think 73/75 in 16 s, think16k 74/75 in 198 s
+budget = 16000
+
+[sampler]
+temperature = 0.6
+max_tokens = 64000
