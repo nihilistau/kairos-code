@@ -2,7 +2,7 @@
 
 use crate::common::{ModelArgs, Printer};
 use kc_config::settings::{Mode, Settings};
-use kc_core::agent::{Agent, Config, StopReason, Totals};
+use kc_core::agent::{Agent, Config, DEFAULT_COMPACT_AT, StopReason, Totals};
 use kc_core::permissions::Policy;
 use kc_core::runlog::RunLog;
 use std::path::PathBuf;
@@ -35,6 +35,9 @@ pub struct RunArgs {
     /// Print the fixed prefix size, mode and rules, then stop without calling the model.
     #[arg(long)]
     pub dry_run: bool,
+    /// Don't save the conversation as a session (`kc resume` can pick up saved ones).
+    #[arg(long)]
+    pub no_session: bool,
 }
 
 #[derive(clap::Args, Clone, Default)]
@@ -77,10 +80,17 @@ pub fn build_agent(
     log: RunLog,
 ) -> Result<(kc_config::profile::Profile, Agent), Box<dyn std::error::Error>> {
     let (p, backend) = model.load()?;
+    let reasoning = model.reasoning(&p);
+    // Planning turns think (with the profile's budget) unless thinking was switched off outright.
+    let plan_reasoning = (!model.no_think).then_some(kc_providers::ReasoningControl {
+        enabled: true,
+        budget: reasoning.budget.or(Some(8000)),
+    });
     let cfg = Config {
         max_turns,
         max_total_tokens,
-        reasoning: model.reasoning(&p),
+        reasoning,
+        plan_reasoning,
         max_tokens: model.max_tokens.or(p.sampler.max_tokens),
         temperature: p.sampler.temperature,
         top_p: p.sampler.top_p,
@@ -88,6 +98,8 @@ pub fn build_agent(
         min_p: p.sampler.min_p,
         context: p.context,
         keep_reasoning: false,
+        compact_at: model.compact_at.unwrap_or(DEFAULT_COMPACT_AT),
+        instructions: kc_core::instructions::find(root),
     };
     let agent = Agent::new(backend, kc_tools::Ctx::new(root), policy, cfg, log);
     Ok((p, agent))
@@ -136,6 +148,13 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
     }
     if a.prompt.trim().is_empty() {
         return Err("give the task with -p".into());
+    }
+    if !a.no_session
+        && let Some(dir) = crate::tui::sessions_dir(&root)
+    {
+        let store = kc_core::session::SessionStore::create(&dir, &root, &p.name)?;
+        eprintln!("session {} (kc resume {})", store.id, store.id);
+        agent.attach_session(store, true);
     }
     let cancel = CancellationToken::new();
     let c2 = cancel.clone();

@@ -1,5 +1,7 @@
-//! The agent loop, permission policy and run log.
+//! The agent loop, permission policy, sessions and run log.
 
 pub mod agent;
+pub mod instructions;
 pub mod permissions;
 pub mod runlog;
+pub mod session;

@@ -1,6 +1,7 @@
 mod common;
 mod eval;
 mod run;
+mod tui;
 
 use clap::{Parser, Subcommand};
 use kc_config::profile::{self, Profile};
@@ -10,12 +11,15 @@ use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 use tokio_util::sync::CancellationToken;
 
-/// Kairos Code: a local-first coding and agent harness.
+/// Kairos Code: a local-first coding and agent harness. With no subcommand, opens the interactive TUI in
+/// the current folder.
 #[derive(Parser)]
-#[command(name = "kc", version)]
+#[command(name = "kc", version, args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
+    #[command(flatten)]
+    chat: tui::TuiArgs,
 }
 
 #[derive(Subcommand)]
@@ -26,6 +30,16 @@ enum Cmd {
     Run(run::RunArgs),
     /// Run the test-project benchmark and record the score.
     Eval(eval::EvalArgs),
+    /// Open the interactive TUI (the default).
+    Chat(tui::TuiArgs),
+    /// Continue a saved session in the TUI.
+    Resume(tui::ResumeArgs),
+    /// List this project's saved sessions.
+    Sessions {
+        /// Project folder (default: current folder).
+        #[arg(long)]
+        cwd: Option<std::path::PathBuf>,
+    },
 }
 
 /// First line of a prompt, shortened, for step headers.
@@ -66,25 +80,21 @@ struct AskArgs {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match cli.cmd {
-        None => {
-            println!("kc {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
-        }
-        Some(cmd) => {
-            let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-            let res = match cmd {
-                Cmd::Ask(a) => rt.block_on(ask(a)),
-                Cmd::Run(a) => rt.block_on(run::run(a)),
-                Cmd::Eval(a) => rt.block_on(eval::eval(a)),
-            };
-            match res {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("kc: {e}");
-                    ExitCode::FAILURE
-                }
-            }
+    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let res = match cli.cmd {
+        None => rt.block_on(tui::main(cli.chat, None)),
+        Some(Cmd::Chat(a)) => rt.block_on(tui::main(a, None)),
+        Some(Cmd::Resume(a)) => rt.block_on(tui::main(a.tui, Some(a.id))),
+        Some(Cmd::Sessions { cwd }) => tui::list_sessions(&cwd),
+        Some(Cmd::Ask(a)) => rt.block_on(ask(a)),
+        Some(Cmd::Run(a)) => rt.block_on(run::run(a)),
+        Some(Cmd::Eval(a)) => rt.block_on(eval::eval(a)),
+    };
+    match res {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("kc: {e}");
+            ExitCode::FAILURE
         }
     }
 }

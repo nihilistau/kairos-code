@@ -1,35 +1,72 @@
 //! The loop: model turn, tool calls, results, next turn, until the model stops calling tools or a limit
 //! is hit. Context is append-only: messages are never rewritten, so every request after the first should
-//! reuse the server's KV cache for everything but the newest turn.
+//! reuse the server's KV cache for everything but the newest turn. The one exception is compaction, a
+//! deliberate and rare event that replaces history with a summary.
 
+use crate::instructions::Instructions;
 use crate::permissions::{Policy, Verdict, suggest_rule};
 use crate::runlog::RunLog;
+use crate::session::SessionStore;
+use kc_config::settings::{self, List, Mode, Rule, Source};
 use kc_providers::{
-    Backend, ChatRequest, Completion, FinishReason, Message, ReasoningControl, StreamEvent, ToolDef,
+    Backend, ChatRequest, Completion, FinishReason, Message, ReasoningControl, Role, StreamEvent,
+    ToolDef,
 };
 use kc_tools::{Ctx, Tool};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 pub struct Config {
     pub max_turns: u32,
     /// Stop after this many completion tokens in total.
     pub max_total_tokens: Option<u64>,
+    /// Reasoning for execution turns.
     pub reasoning: ReasoningControl,
+    /// Reasoning while the mode is `plan`; falls back to `reasoning`. Think in planning turns, act in
+    /// execution turns.
+    pub plan_reasoning: Option<ReasoningControl>,
     pub max_tokens: Option<u32>,
     pub temperature: Option<f32>,
     pub top_p: Option<f32>,
     pub top_k: Option<u32>,
     pub min_p: Option<f32>,
-    /// The model's context window; the run stops before overflowing it (compaction is M3).
+    /// The model's context window; the run compacts or stops before overflowing it.
     pub context: u32,
     /// Send earlier turns' reasoning back to the model. Off by default: it was two thirds of the context
     /// in the first benchmark run, and dropping it only costs re-prefilling the newest turn.
     pub keep_reasoning: bool,
+    /// Compact when the next prompt would pass this fraction of the context. 0 turns compaction off.
+    pub compact_at: f32,
+    /// Project instructions, added to the system prompt.
+    pub instructions: Option<Instructions>,
 }
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            max_turns: 60,
+            max_total_tokens: None,
+            reasoning: ReasoningControl::default(),
+            plan_reasoning: None,
+            max_tokens: None,
+            temperature: None,
+            top_p: None,
+            top_k: None,
+            min_p: None,
+            context: 32768,
+            keep_reasoning: false,
+            compact_at: DEFAULT_COMPACT_AT,
+            instructions: None,
+        }
+    }
+}
+
+/// See `docs/decisions.md` ("Compaction threshold") for how this was picked.
+pub const DEFAULT_COMPACT_AT: f32 = 0.75;
 
 /// What the caller sees while the agent works.
 #[derive(Debug, Clone)]
@@ -38,6 +75,7 @@ pub enum Event {
     ToolStart {
         name: String,
         summary: String,
+        args: Value,
     },
     ToolEnd {
         name: String,
@@ -49,10 +87,43 @@ pub enum Event {
         reason: String,
     },
     Warning(String),
+    Info(String),
+    /// A message the user typed while the agent was working went into the conversation.
+    Steered(String),
+    Compacting,
+    Compacted {
+        /// Estimated prompt tokens before and after.
+        before: u64,
+        after: u64,
+        summary_tokens: u64,
+        secs: f64,
+    },
     TurnEnd {
         turn: u32,
         completion: Box<Completion>,
     },
+}
+
+/// A tool call that needs the user's go-ahead.
+#[derive(Debug)]
+pub struct Approval {
+    pub tool: String,
+    pub summary: String,
+    pub args: Value,
+    /// Why the policy asks.
+    pub reason: String,
+    /// A rule that would allow calls like this one, for "always".
+    pub suggestion: Option<String>,
+    pub reply: oneshot::Sender<Answer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Once,
+    /// Allow, and add this rule to the project settings.
+    Always(String),
+    /// Refuse, with an optional note for the model.
+    Deny(Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -82,6 +153,7 @@ pub struct Totals {
     pub refused: u32,
     pub repairs: u32,
     pub cache_warnings: u32,
+    pub compactions: u32,
     pub cost: f64,
     pub wall_s: f64,
 }
@@ -93,6 +165,9 @@ pub struct Agent {
     policy: Policy,
     cfg: Config,
     log: RunLog,
+    session: Option<SessionStore>,
+    approver: Option<mpsc::UnboundedSender<Approval>>,
+    steer: Arc<Mutex<Vec<String>>>,
     pub messages: Vec<Message>,
     pub totals: Totals,
     last_prompt: u64,
@@ -101,13 +176,28 @@ pub struct Agent {
     last_seen: u64,
     seen_len: usize,
     cache_seen: bool,
+    /// A compaction left the history over the threshold, so automatic compaction would only repeat itself.
+    auto_compact_off: bool,
+    /// The current task and anything steered into it, kept verbatim across compaction.
+    last_task: String,
 }
 
 /// Below this many free tokens the loop stops instead of sending another request.
 const MIN_ROOM: u64 = 4096;
+/// Output cap for a compaction summary. Decoding it is most of what a compaction costs (~22 tok/s locally).
+const SUMMARY_MAX: u32 = 2048;
+/// Most history kept verbatim after a compaction, in estimated tokens; never more than a quarter of the
+/// compaction threshold, so the result is well under it.
+const TAIL_TOKENS: u64 = 8000;
+
+const COMPACT_PROMPT: &str = "Pause the task. The earlier messages are about to be removed to free context, \
+and you will continue from a summary. Write that summary now: the task and every constraint the user gave; \
+what has been done (files created or changed, commands run and what they showed); decisions made and why; the \
+current state and what is left to do, in order; exact paths, names and error messages that matter. Reply with \
+the summary only, as plain text, in under 400 words. Do not call tools.";
 
 /// The fixed system prompt. Kept short: every token here is prefilled on the first request of every run.
-pub fn system_prompt(ctx: &Ctx) -> String {
+pub fn system_prompt(ctx: &Ctx, instructions: Option<&Instructions>) -> String {
     let os = if cfg!(windows) {
         "Windows"
     } else {
@@ -117,7 +207,7 @@ pub fn system_prompt(ctx: &Ctx) -> String {
         kc_tools::ShellKind::PowerShell => "PowerShell",
         kc_tools::ShellKind::Bash => "bash",
     };
-    format!(
+    let mut s = format!(
         "You are Kairos Code, a coding agent. You work in {root} on {os}; shell commands run in {shell}.\n\
          Work on your own until the task is done: inspect, edit and run things with the tools. Don't ask the \
          user questions; make reasonable choices and say what you chose.\n\
@@ -128,14 +218,34 @@ pub fn system_prompt(ctx: &Ctx) -> String {
          - For multi-step work, keep a todo list.\n\
          - When the task is complete, reply with a short summary and no tool call.",
         root = ctx.root.display()
-    )
+    );
+    if let Some(i) = instructions {
+        s.push_str(&format!(
+            "\n\nProject instructions (from {}):\n{}",
+            i.file, i.text
+        ));
+    }
+    s
+}
+
+/// Approximate tokens of a message, at 3 characters a token (on the high side for code and logs).
+fn est_tokens(m: &Message) -> u64 {
+    let chars = m.content.len()
+        + m.tool_calls
+            .iter()
+            .map(|c| c.name.len() + c.arguments.to_string().len())
+            .sum::<usize>();
+    (chars as u64).div_ceil(3)
 }
 
 impl Agent {
     pub fn new(backend: Backend, ctx: Ctx, policy: Policy, cfg: Config, log: RunLog) -> Self {
         let tools: Vec<Arc<dyn Tool>> = kc_tools::builtin().into_iter().map(Arc::from).collect();
         let ctx = Arc::new(ctx);
-        let messages = vec![Message::system(system_prompt(&ctx))];
+        let messages = vec![Message::system(system_prompt(
+            &ctx,
+            cfg.instructions.as_ref(),
+        ))];
         Self {
             backend,
             tools,
@@ -143,17 +253,103 @@ impl Agent {
             policy,
             cfg,
             log,
+            session: None,
+            approver: None,
+            steer: Arc::default(),
             messages,
             totals: Totals::default(),
             last_prompt: 0,
             last_seen: 0,
             seen_len: 0,
             cache_seen: false,
+            auto_compact_off: false,
+            last_task: String::new(),
         }
+    }
+
+    /// Records the conversation to a session file from here on, starting with what's already in it.
+    pub fn attach_session(&mut self, mut s: SessionStore, write_existing: bool) {
+        if write_existing {
+            for m in &self.messages {
+                s.message(m);
+            }
+        }
+        self.session = Some(s);
+    }
+
+    pub fn session_id(&self) -> Option<&str> {
+        self.session.as_ref().map(|s| s.id.as_str())
+    }
+
+    /// Continues a saved conversation. The saved system prompt is kept as it was, so the prefix still
+    /// matches what the server may have cached.
+    pub fn resume(&mut self, messages: Vec<Message>) {
+        if messages.first().is_some_and(|m| m.role == Role::System) {
+            self.messages = messages;
+        } else {
+            self.messages.truncate(1);
+            self.messages.extend(messages);
+        }
+        self.last_task = self
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::User)
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        self.last_prompt = 0;
+        self.last_seen = 0;
+        self.seen_len = 0;
+    }
+
+    /// Tool calls that need approval go to this channel instead of being refused.
+    pub fn set_approver(&mut self, tx: mpsc::UnboundedSender<Approval>) {
+        self.approver = Some(tx);
+    }
+
+    /// Messages pushed here while the agent works are added as user turns before its next request.
+    pub fn steering(&self) -> Arc<Mutex<Vec<String>>> {
+        self.steer.clone()
     }
 
     pub fn cfg_max_turns(&mut self, n: u32) {
         self.cfg.max_turns = n;
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    pub fn config_mut(&mut self) -> &mut Config {
+        &mut self.cfg
+    }
+
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    pub fn policy_mut(&mut self) -> &mut Policy {
+        &mut self.policy
+    }
+
+    pub fn ctx(&self) -> &Ctx {
+        &self.ctx
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.policy.settings.mode = mode;
+        self.policy.settings.mode_source = Some(Source::Flag);
+        self.log.write("mode", json!({"mode": format!("{mode:?}")}));
+        if let Some(s) = &mut self.session {
+            s.event("mode", json!({"mode": format!("{mode:?}")}));
+        }
+    }
+
+    fn push(&mut self, m: Message) {
+        if let Some(s) = &mut self.session {
+            s.message(&m);
+        }
+        self.messages.push(m);
     }
 
     pub fn tool_defs(&self) -> Vec<ToolDef> {
@@ -168,27 +364,29 @@ impl Agent {
     }
 
     /// Tokens the next prompt will take: the last request's prompt and output (exact, from usage) plus the
-    /// messages appended after it, at 3 characters a token (on the high side for code and logs).
-    fn next_prompt_estimate(&self) -> u64 {
-        let new: usize = self.messages[self.seen_len.min(self.messages.len())..]
+    /// messages appended after it, estimated.
+    pub fn next_prompt_estimate(&self) -> u64 {
+        let new: u64 = self.messages[self.seen_len.min(self.messages.len())..]
             .iter()
-            .filter(|m| self.seen_len == 0 || m.role != kc_providers::Role::Assistant)
-            .map(|m| {
-                m.content.len()
-                    + m.tool_calls
-                        .iter()
-                        .map(|c| c.name.len() + c.arguments.to_string().len())
-                        .sum::<usize>()
-            })
+            .filter(|m| self.seen_len == 0 || m.role != Role::Assistant)
+            .map(est_tokens)
             .sum();
-        self.last_seen + (new as u64).div_ceil(3)
+        self.last_seen + new
+    }
+
+    fn reasoning(&self) -> ReasoningControl {
+        if self.policy.mode() == Mode::Plan {
+            self.cfg.plan_reasoning.unwrap_or(self.cfg.reasoning)
+        } else {
+            self.cfg.reasoning
+        }
     }
 
     fn request(&self) -> ChatRequest {
         ChatRequest {
             messages: self.messages.clone(),
             tools: self.tool_defs(),
-            reasoning: self.cfg.reasoning,
+            reasoning: self.reasoning(),
             max_tokens: self.cfg.max_tokens,
             temperature: self.cfg.temperature,
             top_p: self.cfg.top_p,
@@ -201,6 +399,7 @@ impl Agent {
     /// at 4 characters a token. Returns (tokens, exact).
     pub async fn prefix_tokens(&self) -> (u64, bool) {
         let mut req = self.request();
+        req.messages.truncate(1);
         req.messages.push(Message::user(""));
         if let Ok(Some(n)) = self.backend.count_prompt_tokens(&req).await {
             return (n, true);
@@ -214,6 +413,24 @@ impl Agent {
         ((chars / 4) as u64, false)
     }
 
+    /// Prefills the current history (plus a throwaway user turn) for one output token, so the server has
+    /// the prefix in its KV cache and its experts warm before the first real request. Not recorded.
+    pub async fn warm(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Completion, kc_providers::ProviderError> {
+        let mut req = self.request();
+        req.messages.push(Message::user("Reply OK."));
+        req.max_tokens = Some(1);
+        req.reasoning = ReasoningControl::default();
+        self.backend.chat(&req, &mut |_| {}, cancel).await
+    }
+
+    /// Messages queued for steering that never went in (the run ended first).
+    pub fn take_steer(&self) -> Vec<String> {
+        std::mem::take(&mut *self.steer.lock().expect("steer lock"))
+    }
+
     /// Adds `task` as a user turn and works until the model stops or a limit is hit. Call again with
     /// the next instruction to continue the same session.
     pub async fn run(
@@ -223,14 +440,41 @@ impl Agent {
         cancel: &CancellationToken,
     ) -> Result<StopReason, kc_providers::ProviderError> {
         let started = Instant::now();
-        self.messages.push(Message::user(task));
+        self.push(Message::user(task));
+        self.last_task = task.to_owned();
         self.log.write("task", json!({"text": task}));
         let mut turns = 0;
-        let stop = loop {
+        let res = self.work(&mut turns, on, cancel).await;
+        self.totals.wall_s += started.elapsed().as_secs_f64();
+        let stop = res?;
+        self.log.write(
+            "stop",
+            json!({"reason": stop, "turns": turns, "totals": self.totals}),
+        );
+        if let Some(s) = &mut self.session {
+            s.event("totals", json!({"stop": stop, "totals": self.totals}));
+        }
+        Ok(stop)
+    }
+
+    async fn work(
+        &mut self,
+        turns: &mut u32,
+        on: &mut (dyn FnMut(Event) + Send),
+        cancel: &CancellationToken,
+    ) -> Result<StopReason, kc_providers::ProviderError> {
+        Ok(loop {
             if cancel.is_cancelled() {
                 break StopReason::Cancelled;
             }
-            if turns >= self.cfg.max_turns {
+            for s in self.take_steer() {
+                self.log.write("steer", json!({"text": s}));
+                self.last_task.push_str("\n\n");
+                self.last_task.push_str(&s);
+                self.push(Message::user(s.clone()));
+                on(Event::Steered(s));
+            }
+            if *turns >= self.cfg.max_turns {
                 break StopReason::MaxTurns;
             }
             if self
@@ -240,11 +484,23 @@ impl Agent {
             {
                 break StopReason::TokenBudget;
             }
-            let room = u64::from(self.cfg.context).saturating_sub(self.next_prompt_estimate());
+            let context = u64::from(self.cfg.context);
+            let est = self.next_prompt_estimate();
+            let room = context.saturating_sub(est);
+            let over = self.cfg.compact_at > 0.0
+                && (est as f64 >= f64::from(self.cfg.compact_at) * context as f64
+                    || room < MIN_ROOM + u64::from(SUMMARY_MAX));
+            if over && !self.auto_compact_off && self.messages.len() > 3 {
+                self.compact(on, cancel).await?;
+                if cancel.is_cancelled() {
+                    break StopReason::Cancelled;
+                }
+            }
+            let room = context.saturating_sub(self.next_prompt_estimate());
             if room < MIN_ROOM {
                 break StopReason::ContextFull;
             }
-            turns += 1;
+            *turns += 1;
             let mut req = self.request();
             // Output gets whatever room is left rather than stopping early to keep a full max_tokens free.
             req.max_tokens = req
@@ -252,16 +508,22 @@ impl Agent {
                 .map(|m| m.min(u32::try_from(room).unwrap_or(u32::MAX)));
             let mut fwd = |e: StreamEvent| on(Event::Model(e));
             let c = self.backend.chat(&req, &mut fwd, cancel).await?;
-            self.account(turns, &c, on);
-            let calls = c.message.tool_calls.clone();
+            self.account(*turns, &c, on);
             let finish = c.finish;
             let mut kept = c.message.clone();
             if !self.cfg.keep_reasoning {
                 kept.reasoning = None;
             }
-            self.messages.push(kept);
+            if finish == FinishReason::Cancelled {
+                // Calls that never ran would leave history without their results.
+                kept.tool_calls.clear();
+            }
+            let calls = kept.tool_calls.clone();
+            if !(finish == FinishReason::Cancelled && kept.content.is_empty()) {
+                self.push(kept);
+            }
             on(Event::TurnEnd {
-                turn: turns,
+                turn: *turns,
                 completion: Box::new(c),
             });
             if finish == FinishReason::Cancelled {
@@ -270,22 +532,145 @@ impl Agent {
             if calls.is_empty() {
                 if finish == FinishReason::Length {
                     // Cut off mid-answer: let it carry on.
-                    self.messages.push(Message::user("Continue."));
+                    self.push(Message::user("Continue."));
+                    continue;
+                }
+                if !self.steer.lock().expect("steer lock").is_empty() {
                     continue;
                 }
                 break StopReason::Done;
             }
             for call in calls {
-                let result = self.call_tool(&call.name, &call.arguments, on).await;
-                self.messages.push(Message::tool_result(call.id, result));
+                let result = if cancel.is_cancelled() {
+                    "cancelled: the user interrupted before this call ran".to_owned()
+                } else {
+                    self.call_tool(&call.name, &call.arguments, on, cancel)
+                        .await
+                };
+                self.push(Message::tool_result(call.id, result));
             }
-        };
-        self.totals.wall_s += started.elapsed().as_secs_f64();
-        self.log.write(
-            "stop",
-            json!({"reason": stop, "turns": turns, "totals": self.totals}),
+        })
+    }
+
+    /// Replaces history with a summary written by the model, keeping the system prompt, the current task
+    /// verbatim and a short tail of recent turns. Costs one request whose prompt is the cached history,
+    /// then a re-prefill of the new, much shorter prefix.
+    pub async fn compact(
+        &mut self,
+        on: &mut (dyn FnMut(Event) + Send),
+        cancel: &CancellationToken,
+    ) -> Result<bool, kc_providers::ProviderError> {
+        let t0 = Instant::now();
+        let before = self.next_prompt_estimate();
+        on(Event::Compacting);
+        let mut req = self.request();
+        req.reasoning = ReasoningControl::default();
+        req.messages.push(Message::user(COMPACT_PROMPT));
+        let room = u64::from(self.cfg.context).saturating_sub(before + 300);
+        req.max_tokens = Some(SUMMARY_MAX.min(u32::try_from(room).unwrap_or(u32::MAX)));
+        let c = self.backend.chat(&req, &mut |_| {}, cancel).await?;
+        self.account(0, &c, on);
+        let summary = c.message.content.trim().to_owned();
+        if c.finish == FinishReason::Cancelled || summary.is_empty() {
+            on(Event::Warning("compaction produced no summary".into()));
+            self.log
+                .write("compact_failed", json!({"finish": c.finish}));
+            return Ok(false);
+        }
+
+        // The tail starts at an assistant turn so every tool result keeps its call.
+        let threshold = self.threshold();
+        let budget = TAIL_TOKENS.min(threshold / 4);
+        let mut start = self.messages.len();
+        let mut tokens = 0;
+        for i in (1..self.messages.len()).rev() {
+            tokens += est_tokens(&self.messages[i]);
+            if tokens > budget {
+                break;
+            }
+            if self.messages[i].role == Role::Assistant {
+                start = i;
+            }
+        }
+        // The latest turn always stays, whatever its size: dropping results the model just asked for makes it
+        // ask again, and with a large read that repeats forever. If that leaves too much, the check below turns
+        // automatic compaction off.
+        if let Some(last) = self
+            .messages
+            .iter()
+            .rposition(|m| m.role == Role::Assistant)
+        {
+            start = start.min(last.max(1));
+        }
+        let tail: Vec<Message> = self.messages[start..].to_vec();
+        let task_in_tail = tail.iter().any(|m| {
+            m.role == Role::User
+                && !m.content.is_empty()
+                && self.last_task.ends_with(m.content.as_str())
+        });
+        let todos = self
+            .ctx
+            .todos
+            .lock()
+            .expect("todo lock")
+            .iter()
+            .map(|t| format!("- [{:?}] {}", t.status, t.content))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut text = format!(
+            "The conversation so far was compacted to save context. Your summary of it:\n\n{summary}"
         );
-        Ok(stop)
+        if !task_in_tail && !self.last_task.is_empty() {
+            text.push_str(&format!(
+                "\n\nThe current request, verbatim:\n{}",
+                self.last_task
+            ));
+        }
+        if !todos.is_empty() {
+            text.push_str(&format!("\n\nYour todo list:\n{todos}"));
+        }
+        text.push_str("\n\nContinue from here.");
+        let mut fresh = vec![self.messages[0].clone(), Message::user(text)];
+        fresh.extend(tail);
+        if let Some(s) = &mut self.session {
+            s.compact(&fresh);
+        }
+        self.messages = fresh;
+        self.last_prompt = 0;
+        self.last_seen = 0;
+        self.seen_len = 0;
+        self.totals.compactions += 1;
+        let after = self.next_prompt_estimate();
+        let secs = t0.elapsed().as_secs_f64();
+        if self.cfg.compact_at > 0.0 && after as f64 >= 0.8 * threshold as f64 {
+            self.auto_compact_off = true;
+            on(Event::Warning(format!(
+                "compaction left ~{after} tokens against a threshold of {threshold}; automatic compaction is off                  for this session"
+            )));
+        }
+        self.log.write(
+            "compact",
+            json!({"before": before, "after": after, "summary_tokens": c.usage.completion_tokens,
+                   "secs": secs, "kept_messages": self.messages.len()}),
+        );
+        on(Event::Compacted {
+            before,
+            after,
+            summary_tokens: c.usage.completion_tokens,
+            secs,
+        });
+        Ok(true)
+    }
+
+    /// Tokens at which the loop compacts (for sizing the tail; `/compact` uses 0.75 when automatic
+    /// compaction is off).
+    fn threshold(&self) -> u64 {
+        let f = if self.cfg.compact_at > 0.0 {
+            self.cfg.compact_at
+        } else {
+            DEFAULT_COMPACT_AT
+        };
+        (f64::from(f) * f64::from(self.cfg.context)) as u64
     }
 
     fn account(&mut self, turn: u32, c: &Completion, on: &mut (dyn FnMut(Event) + Send)) {
@@ -332,9 +717,12 @@ impl Agent {
             );
             on(Event::Warning(msg));
         }
-        self.last_prompt = u.prompt_tokens;
-        self.last_seen = u.prompt_tokens + u.completion_tokens;
-        self.seen_len = self.messages.len();
+        // An interrupted request reports no usage; keep the last real numbers for the estimate.
+        if u.prompt_tokens > 0 {
+            self.last_prompt = u.prompt_tokens;
+            self.last_seen = u.prompt_tokens + u.completion_tokens;
+            self.seen_len = self.messages.len();
+        }
         self.log.write(
             "request",
             json!({
@@ -357,11 +745,38 @@ impl Agent {
         );
     }
 
+    /// Asks the user through the approver. None when there is nobody to ask.
+    async fn ask(
+        &mut self,
+        tool: &dyn Tool,
+        args: &Value,
+        reason: &str,
+        cancel: &CancellationToken,
+    ) -> Option<Answer> {
+        let tx = self.approver.as_ref()?;
+        let (reply, rx) = oneshot::channel();
+        tx.send(Approval {
+            tool: tool.name().into(),
+            summary: summarize(tool.name(), args),
+            args: args.clone(),
+            reason: reason.into(),
+            suggestion: suggest_rule(tool, args),
+            reply,
+        })
+        .ok()?;
+        let answer = tokio::select! {
+            a = rx => a.unwrap_or(Answer::Deny(None)),
+            _ = cancel.cancelled() => Answer::Deny(Some("interrupted".into())),
+        };
+        Some(answer)
+    }
+
     async fn call_tool(
         &mut self,
         name: &str,
         args: &Value,
         on: &mut (dyn FnMut(Event) + Send),
+        cancel: &CancellationToken,
     ) -> String {
         self.totals.tool_calls += 1;
         let Some(tool) = self.tools.iter().find(|t| t.name() == name).cloned() else {
@@ -373,8 +788,42 @@ impl Agent {
             "permission",
             json!({"tool": name, "args": args, "decision": decision}),
         );
-        if decision.verdict != Verdict::Allow {
-            // Headless: there's nobody to ask, so "ask" refuses too.
+        let mut refusal = None;
+        match decision.verdict {
+            Verdict::Allow => {}
+            Verdict::Deny => refusal = Some(decision.reason.clone()),
+            Verdict::Ask => match self
+                .ask(tool.as_ref(), args, &decision.reason, cancel)
+                .await
+            {
+                None => refusal = Some(decision.reason.clone()),
+                Some(answer) => {
+                    self.log.write(
+                        "approval",
+                        json!({"tool": name, "answer": format!("{answer:?}")}),
+                    );
+                    match answer {
+                        Answer::Once => {}
+                        Answer::Always(rule) => self.allow_always(&rule, on),
+                        Answer::Deny(note) => {
+                            self.totals.refused += 1;
+                            self.totals.tool_errors += 1;
+                            on(Event::Refused {
+                                name: name.into(),
+                                reason: "denied by the user".into(),
+                            });
+                            return match note {
+                                Some(n) => format!("the user denied this call: {n}"),
+                                None => "the user denied this call. Try another way or ask what they want."
+                                    .into(),
+                            };
+                        }
+                    }
+                }
+            },
+        }
+        if let Some(reason) = refusal {
+            // Headless, or a deny rule: there's nobody to ask.
             self.totals.refused += 1;
             self.totals.tool_errors += 1;
             let hint = match (decision.verdict, suggest_rule(tool.as_ref(), args)) {
@@ -383,17 +832,15 @@ impl Agent {
             };
             on(Event::Refused {
                 name: name.into(),
-                reason: decision.reason.clone(),
+                reason: reason.clone(),
             });
-            return format!(
-                "not permitted: {}{hint}. Try another way or finish without it.",
-                decision.reason
-            );
+            return format!("not permitted: {reason}{hint}. Try another way or finish without it.");
         }
         let summary = summarize(name, args);
         on(Event::ToolStart {
             name: name.into(),
             summary: summary.clone(),
+            args: args.clone(),
         });
         let t0 = Instant::now();
         let ctx = self.ctx.clone();
@@ -417,9 +864,34 @@ impl Agent {
         on(Event::ToolEnd {
             name: name.into(),
             ok,
-            preview: kc_tools::clip(&text, 300),
+            preview: kc_tools::clip(&text, 2000),
         });
         text
+    }
+
+    /// "Always allow": the rule takes effect now and is written to the project settings.
+    fn allow_always(&mut self, rule: &str, on: &mut (dyn FnMut(Event) + Send)) {
+        match Rule::parse(rule, Source::Project) {
+            Ok(r) => self.policy.settings.add_rule(List::Allow, r),
+            Err(e) => {
+                on(Event::Warning(e.to_string()));
+                return;
+            }
+        }
+        let Some(path) = settings::file_for(Source::Project, &self.policy.root) else {
+            return;
+        };
+        match settings::edit_rule(&path, List::Allow, rule, true) {
+            Ok(_) => {
+                self.log
+                    .write("rule_added", json!({"rule": rule, "file": path}));
+                on(Event::Info(format!(
+                    "added allow {rule} to {}",
+                    path.display()
+                )));
+            }
+            Err(e) => on(Event::Warning(e.to_string())),
+        }
     }
 }
 

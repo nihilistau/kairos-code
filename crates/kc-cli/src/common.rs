@@ -27,6 +27,9 @@ pub struct ModelArgs {
     /// Maximum output tokens per request (overrides the profile).
     #[arg(long)]
     pub max_tokens: Option<u32>,
+    /// Compact the conversation when the prompt passes this fraction of the context (0 = never).
+    #[arg(long)]
+    pub compact_at: Option<f32>,
 }
 
 impl ModelArgs {
@@ -56,6 +59,35 @@ pub struct Printer {
     color: bool,
     in_reasoning: bool,
     at_line_start: bool,
+    /// One dim line per request: prompt, cache hit, output, speed.
+    pub turn_stats: bool,
+}
+
+/// `turn 3 | prompt 12345 (99% cached) | out 210 | 35 tok/s | 6.1s`
+pub fn turn_line(turn: u32, c: &kc_providers::Completion) -> String {
+    let u = &c.usage;
+    let hit = if u.prompt_tokens > 0 {
+        100.0 * u.cached_tokens as f64 / u.prompt_tokens as f64
+    } else {
+        0.0
+    };
+    let mut s = format!(
+        "turn {turn} | prompt {} ({hit:.0}% cached) | out {}",
+        u.prompt_tokens, u.completion_tokens
+    );
+    // llama-server's own rate when it sent one; the client-side rate needs streamed chunks, which a
+    // tool-call-only turn may not have.
+    let tps = c
+        .server_timings
+        .as_ref()
+        .map(|t| t.predicted_per_second)
+        .filter(|t| *t > 0.0)
+        .or_else(|| c.decode_tps());
+    if let Some(t) = tps {
+        s.push_str(&format!(" | {t:.0} tok/s"));
+    }
+    s.push_str(&format!(" | {:.1}s", c.timing.total.as_secs_f64()));
+    s
 }
 
 impl Printer {
@@ -65,6 +97,7 @@ impl Printer {
             color: std::io::stderr().is_terminal(),
             in_reasoning: false,
             at_line_start: true,
+            turn_stats: true,
         }
     }
 
@@ -115,7 +148,7 @@ impl Printer {
                     self.dim("[reasoning budget reached; asking for the answer]")
                 );
             }
-            Event::ToolStart { name, summary } => {
+            Event::ToolStart { name, summary, .. } => {
                 self.end_reasoning();
                 self.newline();
                 eprintln!("{}", self.dim(&format!("> {name}: {summary}")));
@@ -136,8 +169,32 @@ impl Printer {
                 self.newline();
                 eprintln!("warning: {w}");
             }
-            Event::TurnEnd { .. } => {
+            Event::Info(i) => {
                 self.end_reasoning();
+                self.newline();
+                eprintln!("{}", self.dim(&i));
+            }
+            Event::Compacted {
+                before,
+                after,
+                summary_tokens,
+                secs,
+            } => {
+                self.end_reasoning();
+                self.newline();
+                eprintln!(
+                    "{}",
+                    self.dim(&format!(
+                        "[compacted: ~{before} -> ~{after} tokens, {summary_tokens}-token summary, {secs:.0}s]"
+                    ))
+                );
+            }
+            Event::TurnEnd { turn, completion } => {
+                self.end_reasoning();
+                if self.turn_stats {
+                    self.newline();
+                    eprintln!("{}", self.dim(&turn_line(turn, &completion)));
+                }
             }
             _ => {}
         }
