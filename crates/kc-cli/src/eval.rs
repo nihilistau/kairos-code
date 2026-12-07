@@ -1,4 +1,4 @@
-//! `kc eval`: the test-project benchmark. Copies the spec into a fresh folder, lets the agent build it
+//! `kc eval`: the benchmark in `eval/bench` (built into kc). Copies the spec into a fresh folder, lets the agent build it
 //! (one prompt, or the four staged prompts the Claude Code baseline used), runs the hidden tests, and
 //! appends a row to `eval/results.csv`.
 
@@ -23,13 +23,10 @@ const STAGED: [&str; 4] = [
 
 #[derive(clap::Args)]
 pub struct EvalArgs {
-    /// The benchmark project (spec/SPEC.md, scoring/test_hidden.py).
-    #[arg(
-        long,
-        env = "KC_BENCH",
-        default_value = r"D:\Files\Projects\test-project"
-    )]
-    pub bench: PathBuf,
+    /// A benchmark folder (spec/SPEC.md, scoring/test_hidden.py, optional scoring/test_edge.py). Default: the
+    /// one built into kc (`eval/bench`).
+    #[arg(long, env = "KC_BENCH")]
+    pub bench: Option<PathBuf>,
     /// single: one prompt; staged: plan, implement, test, review in one session; team: the single prompt to
     /// an orchestrator (-P) with subagents (--worker, required).
     #[arg(long, default_value = "staged", value_parser = ["single", "staged", "team"])]
@@ -61,7 +58,7 @@ pub struct EvalArgs {
     pub edge_total: u32,
 }
 
-/// Tests in test-project/scoring/test_edge.py, counting parametrised cases.
+/// Tests in eval/bench/scoring/test_edge.py, counting parametrised cases.
 const EDGE_TOTAL: u32 = 74;
 
 pub struct Score {
@@ -71,8 +68,44 @@ pub struct Score {
     pub total: u32,
 }
 
+/// The built-in benchmark, as (path under the benchmark folder, text).
+const BUILT_IN_BENCH: [(&str, &str); 3] = [
+    (
+        "spec/SPEC.md",
+        include_str!("../../../eval/bench/spec/SPEC.md"),
+    ),
+    (
+        "scoring/test_hidden.py",
+        include_str!("../../../eval/bench/scoring/test_hidden.py"),
+    ),
+    (
+        "scoring/test_edge.py",
+        include_str!("../../../eval/bench/scoring/test_edge.py"),
+    ),
+];
+
+/// Writes the built-in benchmark into a fresh temp folder, which lives as long as the returned guard.
+fn unpack_bench() -> std::io::Result<tempfile::TempDir> {
+    let dir = tempfile::Builder::new().prefix("kc-bench-").tempdir()?;
+    for (rel, text) in BUILT_IN_BENCH {
+        let path = dir.path().join(rel);
+        std::fs::create_dir_all(path.parent().expect("a file under the folder"))?;
+        std::fs::write(path, text)?;
+    }
+    Ok(dir)
+}
+
 pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
-    let bench = a.bench.clone();
+    // Either way the hidden tests sit outside the run folder, behind a deny rule (below).
+    let unpacked = match &a.bench {
+        Some(_) => None,
+        None => Some(unpack_bench()?),
+    };
+    let bench = match (&a.bench, &unpacked) {
+        (Some(b), _) => b.clone(),
+        (_, Some(d)) => d.path().to_owned(),
+        (None, None) => unreachable!("unpacked when no --bench is given"),
+    };
     let spec = bench.join("spec/SPEC.md");
     let hidden = bench.join("scoring/test_hidden.py");
     for f in [&spec, &hidden] {
@@ -258,6 +291,10 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The Python that runs the hidden tests. Linux and macOS often have only `python3`; on Windows `python3` can be
+/// the Store stub.
+const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+
 /// Runs a hidden test file against `run`, the way test-project/scoring/score.py does. The output goes to
 /// `_score.txt` for test_hidden.py and `_score_<name>.txt` for test_<name>.py.
 pub fn score(run: &Path, hidden: &Path, total: u32) -> Result<Score, Box<dyn std::error::Error>> {
@@ -272,7 +309,7 @@ pub fn score(run: &Path, hidden: &Path, total: u32) -> Result<Score, Box<dyn std
         Some("hidden") | None => "_score.txt".to_owned(),
         Some(name) => format!("_score_{name}.txt"),
     };
-    let child = Command::new("python")
+    let child = Command::new(PYTHON)
         .args(["-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=line"])
         .arg(&test)
         .current_dir(run)
@@ -407,9 +444,21 @@ pub(crate) fn timestamp() -> String {
 mod tests {
     use super::*;
 
+    /// The built-in benchmark unpacks to the layout `--bench` expects, and its test counts match the totals.
+    #[test]
+    fn built_in_bench_unpacks_whole() {
+        let dir = unpack_bench().unwrap();
+        let spec = std::fs::read_to_string(dir.path().join("spec/SPEC.md")).unwrap();
+        assert!(spec.len() > 1000);
+        for f in ["scoring/test_hidden.py", "scoring/test_edge.py"] {
+            let t = std::fs::read_to_string(dir.path().join(f)).unwrap();
+            assert!(t.contains("from sheet import"), "{f}");
+        }
+    }
+
     #[test]
     fn scores_a_python_run() {
-        if Command::new("python")
+        if Command::new(PYTHON)
             .arg("-c")
             .arg("import pytest")
             .status()

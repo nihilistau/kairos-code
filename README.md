@@ -1,0 +1,146 @@
+# Kairos Code
+
+A coding and agent harness in Rust, built to run on a local model on one consumer GPU. It can also hand work to
+cloud models, and Kairos (or any MCP client) can drive it. Beyond code it reaches the desktop: the shell,
+Windows computer use, Blender and Godot.
+
+It was built for one machine (an RTX 2060 running Qwen4-35B-A3B on llama-server) and shaped around that
+machine's costs. Prefill is slow (about 300 tok/s at long context), so the fixed prompt prefix stays small
+(about 1.1k tokens), the conversation is append-only so the server's KV cache keeps hitting, and compaction is
+rare. Subagents take turns on the one GPU slot and park their KV instead of re-reading it. Malformed tool calls
+from a local model are repaired, not failed. `PLAN.md` has the reasoning; `docs/decisions.md` has every call
+made along the way.
+
+Windows is the primary platform. Linux builds and passes the tests; computer use is Windows-only.
+
+## How it scores
+
+`kc eval` builds a spreadsheet engine (a Python package and CLI) from a spec. Then it runs 75 hidden tests
+that the agent never sees, plus 74 edge-case tests. These are runs from `eval/results.csv`:
+
+| Setup | Hidden tests | Edge cases | Wall time | Cost |
+|---|---|---|---|---|
+| Local Qwen4-35B-A3B (llama-server, RTX 2060), staged prompts | 73/75, 74/75 | 73/74, 68/74 | 66-75 min | $0 |
+| Local, as orchestrator and workers | 75/75, 69/75 | 64/74, 64/74 | 70-91 min | $0 |
+| Qwen4-35B-A3B on OpenRouter, staged prompts | 75/75 | 72/74 | 14 min | $0.12 |
+| GLM-5.3 orchestrating Qwen4-35B-A3B workers (OpenRouter) | 75, 75, 74, and 0 when a worker returned empty reports | 70-72/74 | 14-31 min | $0.24-0.59 |
+
+`kc dashboard` turns the results into a page with charts, `eval/dashboard.html`.
+
+## Install
+
+You need [Rust](https://rustup.rs) and git. kc is built from source:
+
+```powershell
+git clone https://github.com/nihilistau/kairos-code
+cd kairos-code
+.\install.ps1
+```
+
+On Linux or macOS, run `./install.sh` instead.
+
+These scripts install `kc` into `~/.kairos-code/bin`. On Windows, `install.ps1` also adds that folder to your
+user PATH, so open a new terminal afterwards. `install.sh` prints the line to add. To install somewhere else,
+pass the folder: `.\install.ps1 -Prefix D:\tools\kc` or `./install.sh /opt/kc`.
+
+To update, pull the repo and run the script again. `kc update` tells you when a newer version is tagged.
+
+## Pick a model
+
+A profile says how to reach one model. kc ships with these built in:
+
+| Profile | Model | Needs |
+|---|---|---|
+| `qwen4-35b-local` (the default) | Qwen4-35B-A3B on llama-server at `127.0.0.1:8080` | a running llama-server (launch lines in `docs/model-notes.md`) |
+| `openrouter-qwen4-35b-a3b` | qwen/qwen4-35b-a3b | an OpenRouter key |
+| `openrouter-glm-5.3`, `openrouter-deepseek-v4.1-flash`, `openrouter-mimo-v2.6-pro` | the same, on OpenRouter | an OpenRouter key |
+| `qwen4-35b-local-anthropic` | the same llama-server, through its Anthropic-style `/v1/messages` | a running llama-server |
+
+For the OpenRouter profiles, put the key in `~/.kairos-code/keys/openrouter.txt` or set `OPENROUTER_API_KEY`.
+`kc profiles` lists every profile and says whether its key was found. Choose one with `-P <name>`, or set
+`KC_PROFILE`. Any server that speaks the OpenAI chat API (LM Studio, vLLM, llama-server) or the Anthropic
+Messages API works through a profile of your own. `docs/profiles.md` covers every field.
+
+Check that the model answers:
+
+```powershell
+kc ask -P openrouter-qwen4-35b-a3b "Say hello"
+```
+
+## Use it
+
+| Command | What it does |
+|---|---|
+| `kc` | The interactive TUI in the current folder; `/help` lists its commands |
+| `kc resume [N]` / `kc sessions` | Continue a saved session / list them |
+| `kc run -p "task"` | Run a task headless and print a summary |
+| `kc ask "question"` | One question, streamed, with token and speed stats |
+| `kc eval` | Run the benchmark and add a row to `eval/results.csv` |
+| `kc dashboard` | Build `eval/dashboard.html` from the results |
+| `kc serve` | An HTTP API on `127.0.0.1:7878`, with server-sent events and MCP at `/mcp` |
+| `kc mcp` | An MCP server on stdio, so Claude, Kairos or another MCP client can hand kc tasks |
+| `kc profiles`, `kc update` | List the profiles; check for a newer release |
+
+The agent's tools:
+- read, write, edit, glob and grep
+- a shell (PowerShell on Windows, bash elsewhere)
+- fetch
+- the tools of any MCP server listed in a `.mcp.json`
+
+Flags add more:
+- `--worker <profile>` makes the main model an orchestrator that hands work to subagents. `--reviewer` adds
+  reviewers, and `--max-spend` caps cloud cost.
+- `--desktop` (Windows) lets the agent read UI Automation trees, click, type and launch apps.
+- `--apps` gives it Blender and Godot: headless scripts, renders, runs and checks.
+- `--vision <profile>` picks the model that looks at screenshots and renders.
+
+### Permissions
+
+Reads are allowed. Edits, shell commands, desktop actions and app runs ask, unless a rule says otherwise.
+Some example rules: `Shell(cargo:*)`, `Edit(src/**)`, `Fetch(docs.rs)`, `Desktop(notepad)`, `Blender`.
+
+You can give rules in three places:
+- on the command line, with `--allow`, `--ask` and `--deny`
+- in the TUI, with `/allow`; choosing "always" at a prompt saves the rule for the project
+- in `settings.toml`: `~/.kairos-code/settings.toml` for the user, `.kc/settings.toml` for the project
+
+The modes are `default`, `accept-edits`, `plan` (read-only) and `bypass`, which needs
+`--yolo` as well and is for sandboxes only. Headless runs refuse anything that would ask.
+
+## Run the benchmark yourself
+
+```powershell
+kc eval -P openrouter-qwen4-35b-a3b --arm single
+```
+
+The benchmark ships inside kc: it's `eval/bench` in this repo. The agent builds it in
+`eval/runs/<time>-<profile>-<arm>` under the current folder, and the hidden tests run there afterwards. That
+step needs Python 3 with pytest. `--arm staged` (the default) sends four prompts: plan, build, test, review.
+`--arm team --worker <profile>` runs it as an orchestrator with subagents.
+
+## Layout
+
+| Crate | What's in it |
+|---|---|
+| `kc-cli` | the `kc` binary: TUI, `run`, `eval`, `dashboard`, `profiles`, `update` |
+| `kc-core` | the agent loop, permissions, sessions, compaction, subagents |
+| `kc-providers` | OpenAI-compatible, Anthropic and sp-daemon backends; streaming, usage and cost |
+| `kc-tools` | file, search, shell and fetch tools |
+| `kc-config` | profiles and settings |
+| `kc-mcp` | the MCP client and server |
+| `kc-server` | the task service behind `kc serve` and `kc mcp` |
+| `kc-desktop` | Windows computer use, and the vision calls |
+| `kc-apps` | the Blender and Godot tools |
+
+## Docs
+
+- `docs/profiles.md`: profiles and keys
+- `docs/api.md`: the HTTP and MCP APIs
+- `docs/model-notes.md`: the local model, its launch lines and measured speeds
+- `docs/decisions.md`: why things are the way they are
+- `docs/progress.md`: what each milestone did, with numbers
+- `docs/IDEAS.md`: what's next
+- `CHANGELOG.md`: release notes
+
+The engine track (a fork of kairos-engine tuned for this model) is in
+[kairos-code-engine](https://github.com/nihilistau/kairos-code-engine).

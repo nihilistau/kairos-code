@@ -31,7 +31,7 @@ enum Cmd {
     Ask(AskArgs),
     /// Run the agent on a task, headless.
     Run(run::RunArgs),
-    /// Run the test-project benchmark and record the score.
+    /// Run the benchmark (built in, or --bench) and record the score.
     Eval(eval::EvalArgs),
     /// Open the interactive TUI (the default).
     Chat(tui::TuiArgs),
