@@ -396,3 +396,40 @@ A Blender or Godot run executes the agent's code with the user's rights, the sam
 tools are `Exec` and ask unless a rule allows them. The rules are bare names, `Blender` and `Godot`: the code
 is the call's argument, so a pattern on it would mean little, and there's no command line to match. Plan mode
 refuses them. `image_look` reads a file, so it falls under `Read`.
+
+## 2026-12-08 — Profiles are built into kc; files on disk win
+An installed `kc.exe` has no checkout beside it, so the shipped profiles are compiled in (`include_str!`) and
+`-P name` falls back to them when no file of that name is found in the project, `~/.kairos-code/profiles` or
+the checkout's `profiles/`. A file always wins, so a user changes a profile by copying it into their own
+folder. `kc profiles` says where each one came from, so it's never a guess which one ran.
+
+## 2026-12-08 — `kc update` reads tags with git, and only reports
+The repository is private for now, so the GitHub API would need a token kc doesn't have. `git ls-remote
+--tags` uses whatever credentials git already has (with prompting off), and works the same once the repo is
+public. It reports the newest `vX.Y.Z` tag and how to update (pull, run the install script again); it doesn't
+replace the running binary, which on Windows can't overwrite itself anyway.
+
+## 2026-12-08 — The eval dashboard is one static file, rebuilt after every eval
+`kc dashboard` turns `eval/results.csv` into one HTML file with the data inlined and no scripts from
+elsewhere, so it opens from disk and can be committed. `kc eval` rebuilds it after appending its row, so it's
+never stale. Score and wall time are separate charts on their own axes, filtered by arm.
+
+## 2026-12-08 — Output filters in a pipeline need no rule of their own
+Models cut long output with `| Select-Object -Last 40` or `| tail -n 30`, and a compound command needs every
+part allowed, so `cargo test | Select-Object -Last 40` asked even with `Shell(cargo:*)` allowed. A part that can
+only shorten its input (`Select-Object -First/-Last/-Skip N`, `Out-String`, `head`/`tail` with a count, `wc`)
+now passes with the rest. The test is strict: anything with a script block, a redirection, a variable or a
+subexpression, or any other argument, is not a filter, since PowerShell runs script blocks passed to
+`Sort-Object` or a calculated property. A filter alone still asks.
+
+## 2026-12-08 — A rewrite that drops most of a file keeps a copy
+Dogfooding, a model used `write` with a few paragraphs where it meant to add them, and wiped `docs/decisions.md`.
+`write` still does what it's told (refusing would break a legitimate rewrite), but when the new content is
+under half of an old file longer than 20 lines it copies the old one to `%TEMP%\kc-backups` and says where, so
+the model or the user can get it back, and its description now points at `edit`.
+
+## 2026-12-08 — Vision calls made by tools count in the run totals
+`desktop_look`, `image_look` and the app renders call the vision model from inside a tool, so their tokens and
+cost didn't show anywhere. Tools now record them on the context (`Ctx.side`), and the agent drains that after
+each call into the run totals, the spend cap and the log. Draining, not reading, is what stops a long run from
+counting the same requests again.

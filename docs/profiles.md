@@ -3,7 +3,8 @@
 A profile is one TOML file that tells kc how to reach one model: the server, the model name, the context window,
 where the API key comes from, and the sampler and reasoning settings. Every command takes `-P <name>` (or
 `--profile`); with none, kc uses `$KC_PROFILE`, else `qwen4-35b-local`. `kc profiles` lists every profile kc can
-see, where each one comes from, and whether its key is there.
+see, where each one comes from, and whether its key is there; `kc profiles --json` gives the same as one JSON
+array (the key only as `found`, `missing` or `not needed`).
 
 ## Where kc looks
 
