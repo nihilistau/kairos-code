@@ -96,8 +96,15 @@ pub struct Agent {
     pub messages: Vec<Message>,
     pub totals: Totals,
     last_prompt: u64,
+    /// Prompt + completion tokens of the last request, and the history length when it was sent: the
+    /// next prompt is that plus whatever was appended since.
+    last_seen: u64,
+    seen_len: usize,
     cache_seen: bool,
 }
+
+/// Below this many free tokens the loop stops instead of sending another request.
+const MIN_ROOM: u64 = 4096;
 
 /// The fixed system prompt. Kept short: every token here is prefilled on the first request of every run.
 pub fn system_prompt(ctx: &Ctx) -> String {
@@ -139,6 +146,8 @@ impl Agent {
             messages,
             totals: Totals::default(),
             last_prompt: 0,
+            last_seen: 0,
+            seen_len: 0,
             cache_seen: false,
         }
     }
@@ -156,6 +165,23 @@ impl Agent {
                 parameters: t.schema(),
             })
             .collect()
+    }
+
+    /// Tokens the next prompt will take: the last request's prompt and output (exact, from usage) plus the
+    /// messages appended after it, at 3 characters a token (on the high side for code and logs).
+    fn next_prompt_estimate(&self) -> u64 {
+        let new: usize = self.messages[self.seen_len.min(self.messages.len())..]
+            .iter()
+            .filter(|m| self.seen_len == 0 || m.role != kc_providers::Role::Assistant)
+            .map(|m| {
+                m.content.len()
+                    + m.tool_calls
+                        .iter()
+                        .map(|c| c.name.len() + c.arguments.to_string().len())
+                        .sum::<usize>()
+            })
+            .sum();
+        self.last_seen + (new as u64).div_ceil(3)
     }
 
     fn request(&self) -> ChatRequest {
@@ -214,17 +240,16 @@ impl Agent {
             {
                 break StopReason::TokenBudget;
             }
-            let reserve = u64::from(
-                self.cfg
-                    .max_tokens
-                    .unwrap_or(8192)
-                    .min(self.cfg.context / 4),
-            );
-            if self.last_prompt + reserve > u64::from(self.cfg.context) {
+            let room = u64::from(self.cfg.context).saturating_sub(self.next_prompt_estimate());
+            if room < MIN_ROOM {
                 break StopReason::ContextFull;
             }
             turns += 1;
-            let req = self.request();
+            let mut req = self.request();
+            // Output gets whatever room is left rather than stopping early to keep a full max_tokens free.
+            req.max_tokens = req
+                .max_tokens
+                .map(|m| m.min(u32::try_from(room).unwrap_or(u32::MAX)));
             let mut fwd = |e: StreamEvent| on(Event::Model(e));
             let c = self.backend.chat(&req, &mut fwd, cancel).await?;
             self.account(turns, &c, on);
@@ -308,6 +333,8 @@ impl Agent {
             on(Event::Warning(msg));
         }
         self.last_prompt = u.prompt_tokens;
+        self.last_seen = u.prompt_tokens + u.completion_tokens;
+        self.seen_len = self.messages.len();
         self.log.write(
             "request",
             json!({

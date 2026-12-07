@@ -86,6 +86,18 @@ async fn serve(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
 }
 
 fn agent(url: String, root: &std::path::Path, mode: Mode, allow: &[&str], log: RunLog) -> Agent {
+    agent_sized(url, root, mode, allow, log, 32768, 1000)
+}
+
+fn agent_sized(
+    url: String,
+    root: &std::path::Path,
+    mode: Mode,
+    allow: &[&str],
+    log: RunLog,
+    context: u32,
+    max_tokens: u32,
+) -> Agent {
     let backend = Backend::OpenAi(OpenAiCompat {
         http: reqwest::Client::new(),
         base_url: url,
@@ -105,12 +117,12 @@ fn agent(url: String, root: &std::path::Path, mode: Mode, allow: &[&str], log: R
         max_turns: 10,
         max_total_tokens: None,
         reasoning: ReasoningControl::default(),
-        max_tokens: Some(1000),
+        max_tokens: Some(max_tokens),
         temperature: None,
         top_p: None,
         top_k: None,
         min_p: None,
-        context: 32768,
+        context,
         keep_reasoning: false,
     };
     Agent::new(backend, kc_tools::Ctx::new(root), policy, cfg, log)
@@ -250,4 +262,32 @@ async fn allowed_command_runs_and_max_turns_stops() {
     assert_eq!(stop, StopReason::MaxTurns);
     assert_eq!(outputs.len(), 2);
     assert!(outputs[0].starts_with("ok"), "{outputs:?}");
+}
+
+#[tokio::test]
+async fn output_gets_the_room_left_then_context_full_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let call = |p| tool_call("shell", json!({"command": "echo ok"}), p, 0);
+    // 6000-token window, 5000 max output: after a 1500-token prompt about 4.5k is left, so the second
+    // request's max_tokens is cut to fit; after a 2000-token prompt less than 4096 is left and the loop stops.
+    let (url, seen) = serve(vec![call(1500), call(2000)]).await;
+    let mut a = agent_sized(
+        url,
+        dir.path(),
+        Mode::Default,
+        &["Shell(echo:*)"],
+        RunLog::none(),
+        6000,
+        5000,
+    );
+    let stop = a
+        .run("Say ok.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::ContextFull);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0]["max_tokens"], 5000);
+    let second = seen[1]["max_tokens"].as_u64().unwrap();
+    assert!((4096..5000).contains(&second), "{second}");
 }

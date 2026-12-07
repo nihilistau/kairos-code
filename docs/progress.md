@@ -64,3 +64,32 @@
   default (`keep_reasoning: false`), which costs only a re-prefill of the newest turn, since the KV cache still
   matches up to the previous prompt.
 - Next: the same eval with the local model once the GPU is free. That is M2's "done when".
+
+## 2026-12-07 — M2 local eval (done when: met)
+- `kc eval -P qwen4-35b-local --arm staged`, unattended on the local server (128k context, thinking off):
+  **73/75** in **4519 s** (75 min). 59 requests, 58 tool calls (2 errors, 1 refused), 2 repairs, 0 cache
+  warnings, 82k output tokens, 4.36M prompt tokens of which 99.6% were cached. llama-server's own time:
+  prefill 168 s, decode 4333 s. The two failures: a parse error that raised instead of returning `#PARSE!`,
+  and an empty CLI `eval` output.
+- No local Claude Code staged run has finished yet (the 23:39 run died in the power cut and the 03:00 rerun
+  was stopped at 04:52), so the comparison is against the OpenRouter rows above and the local one-shot runs
+  (0/75 thinking, 23/75 no thinking).
+
+  | Arm | Model | Hidden tests | Wall | Requests | Output tokens | Prompt tokens |
+  |---|---|---|---|---|---|---|
+  | kc staged | qwen4-35b local | 73/75 | 4519 s | 59 | 82k | 4.36M (99.6% cached) |
+  | kc staged | qwen4-35b-a3b (OR) | 75/75 | 831 s | 98 | 194k | 10.9M (98% cached) |
+  | one-shot, no think | qwen4-35b local | 23/75 | 1317 s | 1 | 32k | 1.5k |
+
+- What it showed:
+  - Only the plan and implement steps ran. The implement step stopped at a 99k-token prompt with "context full",
+    and the test and review steps then stopped at once. The loop kept a full `max_tokens` (32k) free before
+    each request, so it gave up with a quarter of the 128k window unused.
+  - The plan step took 45 minutes: the first `write` of PLAN.md hit the 32k output cap mid-call, and the model
+    then wrote the plan twice more through the shell (12.5k and 11.8k tokens). Decode is ~19 tok/s here, so
+    long single outputs dominate the wall time; prefill was under 4% of it.
+- Fixed since: the loop now estimates the next prompt (last prompt + last output, exact from usage, plus new
+  messages at 3 characters a token), stops only when under 4096 tokens are left, and cuts `max_tokens` to the
+  room that remains. Not re-measured yet. Steps 3 and 4 will still run out of room on this task until
+  compaction (M3).
+- Next: re-run the local eval with the fix, then M3.

@@ -179,3 +179,11 @@ any shell command. Reading or editing the benchmark folder is denied, and shell 
 `test_hidden` are counted as peeking. The row records passed/total, wall time, tokens (prompt, cached,
 completion, reasoning), llama-server prefill and decode seconds, tool calls and errors, refusals, repairs,
 cache warnings, cost and the stop reason of each step.
+
+## Context limit: give output the room that's left
+The first local eval stopped at a 99k prompt in a 128k window, because the loop kept a full `max_tokens` (32k)
+free before every request. Most turns produce a few hundred tokens, so that reserve threw away a quarter of the
+window. Now the loop estimates the next prompt from the last request's usage (exact) plus what was appended
+since (3 characters a token, high for code), stops below 4096 free tokens, and lowers `max_tokens` to the room
+left. A long write near the end can still be cut short, but that is a finish=length the model can see and
+recover from, which beats stopping the step.

@@ -1,2 +1,3 @@
 when,arm,profile,model,passed,total,pct,wall_s,requests,prompt_tokens,cached_tokens,completion_tokens,reasoning_tokens,prefill_s,decode_s,tool_calls,tool_errors,refused,repairs,cache_warnings,peeked_hidden,cost,stops,run_dir
 20261207-0345,kc-staged,openrouter-qwen4-35b-a3b,qwen/qwen4-35b-a3b,75,75,100.0,831,98,10875936,10645760,194247,142431,0,0,126,0,0,0,0,0,0.1157,Done/Done/Done/Done,D:\Files\Projects\Kairos-Code\eval\runs\20261207-0345-openrouter-qwen4-35b-a3b-staged
+20261207-0518,kc-staged,qwen4-35b-local,qwen4-35b,73,75,97.3,4519,59,4362304,4343862,82458,0,168,4333,58,2,1,2,0,0,0.0000,Done/ContextFull/ContextFull/ContextFull,D:\Files\Projects\Kairos-Code\eval\runs\20261207-0518-qwen4-35b-local-staged
