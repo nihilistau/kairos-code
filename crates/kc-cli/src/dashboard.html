@@ -163,7 +163,7 @@ const SVG = "http://www.w3.org/2000/svg";
 const svgEl = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 
 document.getElementById("sub").textContent =
-  `${runs.length} runs from ${META.source}, built ${fmtTime(parseStamp(META.built)) || META.built}. Each run is one kc eval of the test-project benchmark.`;
+  `${runs.length} runs from ${META.source}, built ${fmtTime(parseStamp(META.built)) || META.built}. Each run is one kc eval of the benchmark.`;
 
 function niceTicks(lo, hi, count) {
   const span = hi - lo || 1;

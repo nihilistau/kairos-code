@@ -363,3 +363,19 @@
   (or `OPENROUTER_API_KEY`). One request through the new path: 0.9 s, $0.00001. `kc ask` now takes `-P`
   like the other commands.
 - Released as 0.0.9. Next: 0.1.0 (READMEs, the fresh-machine check).
+
+## 2026-12-08 — 0.1.0: README and the fresh-machine check
+- `README.md` for this repo, and a section at the top of kairos-code-engine's README saying what the fork is
+  for, its targets, its status and the upstream policy (kairos-code-engine#1).
+- The benchmark is in `eval/bench` and built into `kc`, so `kc eval` no longer needs the benchmark folder on
+  this machine.
+- M8's done-when, checked as far as this machine allows: in WSL (Ubuntu 22.04) with an empty home, a `git
+  clone` of the branch, `./install.sh`, then the README's steps. `kc profiles` said the key was missing, then
+  found it from `OPENROUTER_API_KEY`; `kc ask` answered; `kc eval -P openrouter-qwen4-35b-a3b --arm single`
+  scored **75/75 hidden, 72/74 edge** in 390 s, 35 requests, $0.03. Two fixes came out of it: `kc eval` ran
+  `python`, which Ubuntu doesn't have (now `python3` off Windows), and `install.sh` copied from a Windows
+  checkout had CRLF endings (`.gitattributes` now keeps `*.sh` LF).
+- Not checked: the same with the local model (llama-server is off), and a fresh Windows machine (the Windows
+  install script ran into a scratch prefix on this one in M8).
+- Released as 0.1.0. Next: the engine track (E0).
+
