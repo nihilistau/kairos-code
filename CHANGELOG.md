@@ -9,6 +9,13 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+## 0.1.0 — 2026-12-08 — First cut
+- `README.md`: what kc is, the eval numbers, install, profiles and keys, commands, permissions, layout.
+- The benchmark is in the repo (`eval/bench`) and built into `kc`, so `kc eval` runs anywhere; `--bench` points
+  at another one.
+- `kc eval` uses `python3` off Windows, where there is often no `python`.
+- `*.sh` files are checked out with LF on every platform, so `install.sh` runs from a Windows checkout in WSL.
+
 ## 0.0.9 — 2026-12-08 — M8 polish
 - The shipped profiles are built into `kc`, so an installed copy runs without a checkout; files on disk still
   win. `kc profiles` (and `--json`) lists them with where each came from and whether its key is found.

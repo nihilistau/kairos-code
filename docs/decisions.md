@@ -433,3 +433,11 @@ the model or the user can get it back, and its description now points at `edit`.
 cost didn't show anywhere. Tools now record them on the context (`Ctx.side`), and the agent drains that after
 each call into the run totals, the spend cap and the log. Draining, not reading, is what stops a long run from
 counting the same requests again.
+
+## 2026-12-08 — The benchmark lives in the repo and is built into kc
+`kc eval` read its spec and hidden tests from a separate benchmark folder on this machine, so no other machine
+could run it, and M8's done-when (a fresh install passes `kc eval`) couldn't be met. The spec and the two test
+files (about 730 lines) are now in `eval/bench` and compiled into `kc`. With no `--bench`, kc unpacks them into a
+temp folder outside the run folder, behind the same deny rule the external folder had, so the agent can't read
+the tests. `--bench` still points at another benchmark. The original folder keeps its own runner scripts and
+results; only what kc needs came across.
