@@ -9,7 +9,7 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
-### M6 computer use (Windows)
+## 0.0.7 — 2026-12-08 — M6 computer use (Windows)
 - `--desktop` (in `kc run`, the TUI and `kc serve`) gives the agent the desktop: `desktop_windows`,
   `desktop_tree` (the UI Automation tree as text, with element ids and state), `desktop_act`, `desktop_launch`
   and `desktop_look`.

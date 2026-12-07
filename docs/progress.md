@@ -285,4 +285,4 @@
 - Keys: `+` on its own and `ctrl++` work, symbol words (`plus`, `equals`) map to their keys, and an unknown key
   name gets a list of the valid ones instead of the parser's "Error Input Format".
 - Not done: the local model hasn't run the task (llama-server is off); vision tokens aren't in the run totals.
-- Next: M6 PR and v0.0.7, then M7 (Blender and Godot).
+- Released as 0.0.7. Next: M7 (Blender and Godot).
