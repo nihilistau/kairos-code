@@ -27,6 +27,16 @@ pub struct Message {
     /// For `Role::Tool`: which call this is the result of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
+    /// Pictures sent with a user message (to a vision model), after its text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Image>,
+}
+
+/// An image as base64, with its media type (`image/png`, `image/jpeg`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Image {
+    pub media_type: String,
+    pub data: String,
 }
 
 impl Message {
@@ -37,6 +47,7 @@ impl Message {
             reasoning: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
+            images: Vec::new(),
         }
     }
     pub fn system(content: impl Into<String>) -> Self {

@@ -162,7 +162,14 @@ fn blocks(m: &Message) -> (&'static str, Vec<Value>) {
             }
             ("assistant", v)
         }
-        _ => ("user", vec![json!({"type": "text", "text": m.content})]),
+        _ => {
+            let mut v = vec![json!({"type": "text", "text": m.content})];
+            for i in &m.images {
+                v.push(json!({"type": "image", "source":
+                    {"type": "base64", "media_type": i.media_type, "data": i.data}}));
+            }
+            ("user", v)
+        }
     }
 }
 
@@ -291,6 +298,7 @@ impl Accumulator {
                 reasoning: (!reasoning.is_empty()).then_some(reasoning),
                 tool_calls: calls,
                 tool_call_id: None,
+                images: Vec::new(),
             },
             finish: self
                 .stop
@@ -319,6 +327,31 @@ pub fn complete_from_sse(text: &str, tools: &[ToolDef]) -> Completion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn images_go_as_base64_blocks() {
+        let a = Anthropic {
+            http: reqwest::Client::new(),
+            base_url: "https://api.anthropic.com".into(),
+            model: "m".into(),
+            key: None,
+        };
+        let mut m = Message::user("What is this?");
+        m.images.push(crate::Image {
+            media_type: "image/png".into(),
+            data: "AAAA".into(),
+        });
+        let b = a.body(&ChatRequest {
+            messages: vec![m],
+            ..ChatRequest::default()
+        });
+        let blocks = &b["messages"][0]["content"];
+        assert_eq!(blocks[0]["text"], "What is this?");
+        assert_eq!(
+            blocks[1],
+            json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}})
+        );
+    }
 
     #[test]
     fn tool_results_merge_and_system_is_lifted() {

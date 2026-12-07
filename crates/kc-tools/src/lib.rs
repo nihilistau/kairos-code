@@ -31,6 +31,10 @@ pub enum Access {
     Internal,
     /// A tool from an MCP server: anything the server does, so it asks unless a rule allows it.
     Mcp,
+    /// Looks at an app on the desktop (subject: the app, e.g. `notepad`; none for the whole screen).
+    Observe,
+    /// Acts on an app on the desktop: clicks, keys, launching (subject: the app).
+    Operate,
 }
 
 pub struct Ctx {
@@ -94,7 +98,7 @@ pub trait Tool: Send + Sync {
                 let url = args.get("url").and_then(Value::as_str)?;
                 fetch::url_host(url)
             }
-            Access::Internal | Access::Mcp => None,
+            Access::Internal | Access::Mcp | Access::Observe | Access::Operate => None,
         }
     }
     fn run(&self, args: &Value, ctx: &Ctx) -> ToolResult;

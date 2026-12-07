@@ -142,6 +142,8 @@ pub enum Event {
     },
     Refused {
         name: String,
+        /// What the call was for, as the tool line would show it.
+        summary: String,
         reason: String,
     },
     Warning(String),
@@ -1067,6 +1069,7 @@ impl Agent {
                             self.totals.tool_errors += 1;
                             on(Event::Refused {
                                 name: name.into(),
+                                summary: summarize(name, args),
                                 reason: "denied by the user".into(),
                             });
                             return match note {
@@ -1089,6 +1092,7 @@ impl Agent {
             };
             on(Event::Refused {
                 name: name.into(),
+                summary: summarize(name, args),
                 reason: reason.clone(),
             });
             return format!("not permitted: {reason}{hint}. Try another way or finish without it.");

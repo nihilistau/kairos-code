@@ -410,6 +410,7 @@ mod tests {
                 reasoning: None,
                 tool_calls: vec![],
                 tool_call_id: None,
+                images: Vec::new(),
             },
             Message {
                 role: Role::User,
@@ -417,6 +418,7 @@ mod tests {
                 reasoning: None,
                 tool_calls: vec![],
                 tool_call_id: None,
+                images: Vec::new(),
             },
             Message {
                 role: Role::Assistant,
@@ -428,6 +430,7 @@ mod tests {
                     arguments: json!({"command": "echo $((2+2))"}),
                 }],
                 tool_call_id: None,
+                images: Vec::new(),
             },
             Message {
                 role: Role::Tool,
@@ -435,6 +438,7 @@ mod tests {
                 reasoning: None,
                 tool_calls: vec![],
                 tool_call_id: Some("call_1".into()),
+                images: Vec::new(),
             },
             Message {
                 role: Role::Assistant,
@@ -442,6 +446,7 @@ mod tests {
                 reasoning: None,
                 tool_calls: vec![],
                 tool_call_id: None,
+                images: Vec::new(),
             },
         ];
         let md = export_markdown(&messages);
@@ -465,6 +470,7 @@ mod tests {
             reasoning: None,
             tool_calls: vec![],
             tool_call_id: None,
+            images: Vec::new(),
         }];
         let md = export_markdown(&messages);
         assert_eq!(md, "> line one\n> line two\n\n");
@@ -487,6 +493,7 @@ mod tests {
                     arguments: json!({"path": "foo.rs"}),
                 }],
                 tool_call_id: None,
+                images: Vec::new(),
             },
             Message {
                 role: Role::Tool,
@@ -494,6 +501,7 @@ mod tests {
                 reasoning: None,
                 tool_calls: vec![],
                 tool_call_id: Some("c1".into()),
+                images: Vec::new(),
             },
         ];
         let md = export_markdown(&messages);

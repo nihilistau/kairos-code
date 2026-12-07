@@ -469,8 +469,15 @@ fn on_event(task: &Task, e: Event) {
             "tool_end",
             json!({"name": name, "ok": ok, "preview": kc_tools::clip(&preview, 400)}),
         ),
-        Event::Refused { name, reason } => {
-            task.push("refused", json!({"name": name, "reason": reason}));
+        Event::Refused {
+            name,
+            summary,
+            reason,
+        } => {
+            task.push(
+                "refused",
+                json!({"name": name, "summary": summary, "reason": reason}),
+            );
         }
         Event::Warning(m) => task.push("warning", json!({"message": m})),
         Event::Info(m) => task.push("info", json!({"message": m})),

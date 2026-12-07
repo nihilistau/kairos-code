@@ -30,6 +30,8 @@ pub struct RunArgs {
     pub team: TeamArgs,
     #[command(flatten)]
     pub mcp: McpArgs,
+    #[command(flatten)]
+    pub desktop: crate::common::DesktopArgs,
     /// Model requests allowed before stopping.
     #[arg(long, default_value_t = 60)]
     pub max_turns: u32,
@@ -141,6 +143,7 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
         a.team.role_note(),
     )?;
     agent.add_tools(&a.mcp.connect(&root));
+    agent.add_tools(&a.desktop.tools(&p));
     let (prefix, exact) = agent.prefix_tokens().await;
     eprintln!(
         "kc run | {} | {} | mode {mode:?} | fixed prefix {}{prefix} tokens (system + {} tools)",

@@ -54,6 +54,9 @@ pub struct Profile {
     /// Known quirks, free text, for people and for later per-model handling.
     #[serde(default)]
     pub quirks: Vec<String>,
+    /// The model reads images, so it can answer `desktop_look` itself when no `--vision` profile is given.
+    #[serde(default)]
+    pub vision: bool,
 }
 
 /// What an `openai-compat` server understands beyond the base API.

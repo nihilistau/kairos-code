@@ -49,6 +49,9 @@ fn rule_names(tool: &str) -> Vec<String> {
         "shell" => &["Shell"],
         "fetch" => &["Fetch"],
         "todo" => &["Todo"],
+        // `Screen(app)` lets the agent look at an app; `Desktop(app)` lets it act on it, and look too.
+        "desktop_windows" | "desktop_tree" | "desktop_look" => &["Screen", "Desktop"],
+        "desktop_act" | "desktop_launch" => &["Desktop"],
         _ => &[],
     };
     let mut names: Vec<String> = fixed.iter().map(|s| (*s).to_owned()).collect();
@@ -73,7 +76,7 @@ impl Policy {
     pub fn check(&self, tool: &dyn Tool, args: &Value) -> Decision {
         let access = tool.access();
         let mode = self.mode();
-        if mode == Mode::Plan && matches!(access, Access::Write | Access::Exec) {
+        if mode == Mode::Plan && matches!(access, Access::Write | Access::Exec | Access::Operate) {
             return Decision::new(Verdict::Deny, "plan mode is read-only");
         }
         let names = rule_names(tool.name());
@@ -97,8 +100,24 @@ impl Policy {
                 }
                 (Access::Read | Access::Write, Some(p)) => self.path_matches(pat, &self.abs(p)),
                 (Access::Fetch, Some(host)) => domain_matches(pat, host),
+                (Access::Observe | Access::Operate, Some(app)) => app_matches(pat, app),
+                // The whole screen (or the window list) shows every app: only `Screen(*)` covers it.
+                (Access::Observe, None) => pat == "*",
                 _ => false,
             }
+        };
+        // Browsers and terminals are read-only unless a rule names the app itself: `Desktop(*)` or a
+        // bare `Desktop` doesn't hand over a browser that is signed in to everything.
+        let read_only = match (access, &subject) {
+            (Access::Operate, Some(app)) => read_only_app(app),
+            _ => false,
+        };
+        let names_app = |r: &Rule| -> bool {
+            !read_only
+                || r.pattern
+                    .as_deref()
+                    .zip(subject.as_deref())
+                    .is_some_and(|(p, a)| p.eq_ignore_ascii_case(a))
         };
         if let Some(r) = self.settings.deny.iter().find(|r| applies(r, false)) {
             return Decision::new(Verdict::Deny, format!("denied by {r} ({})", r.source));
@@ -127,7 +146,12 @@ impl Policy {
                     .join(", ");
                 return Decision::new(Verdict::Allow, format!("allowed by {list}"));
             }
-        } else if let Some(r) = self.settings.allow.iter().find(|r| applies(r, true)) {
+        } else if let Some(r) = self
+            .settings
+            .allow
+            .iter()
+            .find(|r| applies(r, true) && names_app(r))
+        {
             return Decision::new(Verdict::Allow, format!("allowed by {r} ({})", r.source));
         }
         if mode == Mode::Bypass {
@@ -161,6 +185,21 @@ impl Policy {
             Access::Mcp => Decision::new(
                 Verdict::Ask,
                 "MCP tools need approval unless a rule allows them",
+            ),
+            Access::Observe => Decision::new(
+                Verdict::Ask,
+                "looking at an app needs approval unless a rule allows it",
+            ),
+            Access::Operate if read_only => Decision::new(
+                Verdict::Deny,
+                format!(
+                    "browsers and terminals are read-only unless a rule names the app: Desktop({})",
+                    subject.as_deref().unwrap_or_default()
+                ),
+            ),
+            Access::Operate => Decision::new(
+                Verdict::Ask,
+                "acting on an app needs approval unless a rule allows it",
             ),
         }
     }
@@ -217,6 +256,42 @@ fn domain_matches(pattern: &str, host: &str) -> bool {
     let pat = pattern.to_lowercase();
     let host = host.to_lowercase();
     host == pat || host.ends_with(&format!(".{pat}"))
+}
+
+/// App rules are globs over the app's name (its program's file name without `.exe`), any case.
+fn app_matches(pattern: &str, app: &str) -> bool {
+    GlobBuilder::new(pattern)
+        .case_insensitive(true)
+        .build()
+        .is_ok_and(|g| g.compile_matcher().is_match(app))
+}
+
+/// Apps the agent may look at but not drive unless a rule names them: browsers and terminals.
+pub fn read_only_app(app: &str) -> bool {
+    const APPS: &[&str] = &[
+        "chrome",
+        "msedge",
+        "firefox",
+        "brave",
+        "opera",
+        "vivaldi",
+        "arc",
+        "iexplore",
+        "windowsterminal",
+        "wt",
+        "openconsole",
+        "conhost",
+        "cmd",
+        "powershell",
+        "pwsh",
+        "mintty",
+        "alacritty",
+        "wezterm-gui",
+        "putty",
+        "bash",
+        "wsl",
+    ];
+    APPS.iter().any(|a| a.eq_ignore_ascii_case(app))
 }
 
 /// Splits a command line on `&&`, `||`, `;`, `|` and newlines outside quotes, so an allow rule for
@@ -280,6 +355,11 @@ pub fn suggest_rule(tool: &dyn Tool, args: &Value) -> Option<String> {
         Access::Read | Access::Write => Some(format!("{name}({})", tool.subject(args)?)),
         Access::Fetch => Some(format!("{name}({})", tool.subject(args)?)),
         Access::Mcp => Some(name),
+        Access::Observe => Some(match tool.subject(args) {
+            Some(app) => format!("Screen({app})"),
+            None => "Screen(*)".into(),
+        }),
+        Access::Operate => Some(format!("Desktop({})", tool.subject(args)?)),
         Access::Internal => None,
     }
 }
@@ -361,6 +441,87 @@ mod tests {
         assert_eq!(
             suggest_rule(&get, &json!({})).as_deref(),
             Some("mcp__blender__get_scene")
+        );
+    }
+
+    /// A desktop tool whose subject is the `app` argument.
+    struct FakeDesktop(&'static str, Access);
+    impl Tool for FakeDesktop {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            ""
+        }
+        fn schema(&self) -> Value {
+            json!({})
+        }
+        fn access(&self) -> Access {
+            self.1
+        }
+        fn subject(&self, args: &Value) -> Option<String> {
+            args["app"].as_str().map(str::to_owned)
+        }
+        fn run(&self, _: &Value, _: &kc_tools::Ctx) -> kc_tools::ToolResult {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn desktop_rules_are_per_app_and_browsers_stay_read_only() {
+        let tree = FakeDesktop("desktop_tree", Access::Observe);
+        let act = FakeDesktop("desktop_act", Access::Operate);
+        let check = |p: &Policy, t: &FakeDesktop, app: Option<&str>| {
+            let args = app.map_or(json!({}), |a| json!({"app": a}));
+            p.check(t, &args).verdict
+        };
+        let p = policy(Mode::AcceptEdits, &[], &[], &[]);
+        assert_eq!(check(&p, &tree, Some("notepad")), Verdict::Ask);
+        assert_eq!(check(&p, &act, Some("notepad")), Verdict::Ask);
+        assert_eq!(check(&p, &act, Some("chrome")), Verdict::Deny);
+
+        let p = policy(
+            Mode::Default,
+            &["Desktop(Notepad)", "Screen(calc*)"],
+            &[],
+            &[],
+        );
+        assert_eq!(check(&p, &act, Some("notepad")), Verdict::Allow);
+        assert_eq!(
+            check(&p, &tree, Some("notepad")),
+            Verdict::Allow,
+            "Desktop covers looking"
+        );
+        assert_eq!(check(&p, &tree, Some("calculatorapp")), Verdict::Allow);
+        assert_eq!(
+            check(&p, &act, Some("calculatorapp")),
+            Verdict::Ask,
+            "Screen doesn't cover acting"
+        );
+        assert_eq!(
+            check(&p, &tree, None),
+            Verdict::Ask,
+            "the whole screen needs Screen(*)"
+        );
+
+        // A blanket rule doesn't reach a browser or a terminal; naming it does.
+        let p = policy(Mode::Default, &["Desktop", "Screen(*)"], &[], &[]);
+        assert_eq!(check(&p, &act, Some("paint")), Verdict::Allow);
+        assert_eq!(check(&p, &act, Some("pwsh")), Verdict::Deny);
+        assert_eq!(check(&p, &tree, Some("pwsh")), Verdict::Allow);
+        assert_eq!(check(&p, &tree, None), Verdict::Allow);
+        let p = policy(Mode::Default, &["Desktop(msedge)"], &[], &[]);
+        assert_eq!(check(&p, &act, Some("msedge")), Verdict::Allow);
+
+        let p = policy(Mode::Plan, &["Desktop"], &[], &[]);
+        assert_eq!(check(&p, &act, Some("paint")), Verdict::Deny);
+        assert_eq!(
+            suggest_rule(&act, &json!({"app": "paint"})).as_deref(),
+            Some("Desktop(paint)")
+        );
+        assert_eq!(
+            suggest_rule(&tree, &json!({})).as_deref(),
+            Some("Screen(*)")
         );
     }
 
