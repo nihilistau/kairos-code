@@ -46,6 +46,7 @@ fn rule_names(tool: &str) -> &'static [&'static str] {
         "write" => &["Edit", "Write"],
         "edit" => &["Edit"],
         "shell" => &["Shell"],
+        "fetch" => &["Fetch"],
         "todo" => &["Todo"],
         _ => &[],
     }
@@ -85,6 +86,7 @@ impl Policy {
                     }
                 }
                 (Access::Read | Access::Write, Some(p)) => self.path_matches(pat, &self.abs(p)),
+                (Access::Fetch, Some(host)) => domain_matches(pat, host),
                 _ => false,
             }
         };
@@ -139,6 +141,13 @@ impl Policy {
                 Verdict::Ask,
                 "commands need approval unless a rule allows them",
             ),
+            Access::Fetch if mode == Mode::Plan => {
+                Decision::new(Verdict::Allow, "plan mode allows fetches")
+            }
+            Access::Fetch => Decision::new(
+                Verdict::Ask,
+                "fetches need approval unless a rule allows them",
+            ),
         }
     }
 
@@ -187,6 +196,13 @@ fn command_matches(pattern: &str, command: &str) -> bool {
         }
         None => cmd == words(pattern),
     }
+}
+
+/// Domain matching for fetch rules: `Fetch(docs.rs)` matches docs.rs and its subdomains.
+fn domain_matches(pattern: &str, host: &str) -> bool {
+    let pat = pattern.to_lowercase();
+    let host = host.to_lowercase();
+    host == pat || host.ends_with(&format!(".{pat}"))
 }
 
 /// Splits a command line on `&&`, `||`, `;`, `|` and newlines outside quotes, so an allow rule for
@@ -246,6 +262,7 @@ pub fn suggest_rule(tool: &dyn Tool, args: &Value) -> Option<String> {
             Some(format!("{name}({prefix}:*)"))
         }
         Access::Read | Access::Write => Some(format!("{name}({})", tool.subject(args)?)),
+        Access::Fetch => Some(format!("{name}({})", tool.subject(args)?)),
         Access::Internal => None,
     }
 }
@@ -404,5 +421,71 @@ mod tests {
             &json!({"command": "cargo test --all"}),
         );
         assert_eq!(s.as_deref(), Some("Shell(cargo test:*)"));
+    }
+
+    #[test]
+    fn fetch_permissions() {
+        // Default mode: unmatched fetch asks.
+        let p = policy(Mode::Default, &[], &[], &[]);
+        assert_eq!(
+            v(&p, "fetch", json!({"url": "https://docs.rs/std"})),
+            Verdict::Ask
+        );
+
+        // Accept-edits mode: unmatched fetch still asks.
+        let p = policy(Mode::AcceptEdits, &[], &[], &[]);
+        assert_eq!(
+            v(&p, "fetch", json!({"url": "https://docs.rs/std"})),
+            Verdict::Ask
+        );
+
+        // Plan mode: fetches are allowed (read-only).
+        let p = policy(Mode::Plan, &[], &[], &[]);
+        assert_eq!(
+            v(&p, "fetch", json!({"url": "https://docs.rs/std"})),
+            Verdict::Allow
+        );
+
+        // Domain rules.
+        let p = policy(
+            Mode::Default,
+            &["Fetch(docs.rs)"],
+            &[],
+            &["Fetch(localhost)"],
+        );
+        assert_eq!(
+            v(&p, "fetch", json!({"url": "https://docs.rs/std"})),
+            Verdict::Allow
+        );
+        assert_eq!(
+            v(&p, "fetch", json!({"url": "https://sub.docs.rs/x"})),
+            Verdict::Allow
+        );
+        assert_eq!(
+            v(&p, "fetch", json!({"url": "https://docs.rs.evil.com"})),
+            Verdict::Ask
+        );
+        assert_eq!(
+            v(&p, "fetch", json!({"url": "http://localhost:8080"})),
+            Verdict::Deny
+        );
+        assert_eq!(
+            v(&p, "fetch", json!({"url": "https://example.com"})),
+            Verdict::Ask
+        );
+    }
+
+    #[test]
+    fn fetch_suggest_rule() {
+        let s = suggest_rule(
+            tool("fetch").as_ref(),
+            &json!({"url": "https://docs.rs/std"}),
+        );
+        assert_eq!(s.as_deref(), Some("Fetch(docs.rs)"));
+        let s = suggest_rule(
+            tool("fetch").as_ref(),
+            &json!({"url": "http://example.com:8080/path"}),
+        );
+        assert_eq!(s.as_deref(), Some("Fetch(example.com)"));
     }
 }
