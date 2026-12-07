@@ -217,7 +217,7 @@ pub fn list(dir: &Path) -> Vec<SessionInfo> {
             })
         })
         .collect();
-    out.sort_by(|a, b| b.modified.cmp(&a.modified));
+    out.sort_by_key(|a| std::cmp::Reverse(a.modified));
     out
 }
 
