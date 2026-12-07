@@ -177,3 +177,52 @@ async fn orchestrator_delegates_answers_and_gets_a_report() {
     let st = slots.all()[0].stats().await;
     assert_eq!(st.handovers, 5);
 }
+
+#[tokio::test]
+async fn slot_handovers_park_and_restore() {
+    let ok = |key: &str| format!("{{\"timings\": {{\"{key}\": 7.0}}}}");
+    let (url, seen) = serve(vec![
+        ok("save_ms"),    // A -> B: save A
+        ok("save_ms"),    // B -> A: save B
+        ok("restore_ms"), //         restore A
+    ])
+    .await;
+    let backend = Backend::from_profile(&profile(&url)).unwrap();
+    let reg = SlotRegistry::new("t1", true);
+    let m = reg.for_backend(&backend).unwrap();
+    assert!(Arc::ptr_eq(&m, &reg.for_backend(&backend).unwrap()));
+    let g = m.acquire("A", &backend).await;
+    assert!(g.cold, "nothing saved for A yet");
+    drop(g);
+    assert!(!m.acquire("A", &backend).await.cold, "still A's");
+    assert!(m.acquire("B", &backend).await.cold);
+    assert!(!m.acquire("A", &backend).await.cold, "A restored");
+    let files: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|b| b["filename"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(files, ["kc-t1-A.bin", "kc-t1-B.bin", "kc-t1-A.bin"]);
+    let st = m.stats().await;
+    assert_eq!((st.handovers, st.saves, st.restores), (3, 2, 1));
+    assert_eq!((st.save_ms, st.restore_ms), (14.0, 7.0));
+}
+
+#[tokio::test]
+async fn parking_turns_off_when_the_server_cannot_save() {
+    let (url, _) = common::serve_status(vec![(
+        501,
+        "{\"error\":{\"message\":\"no slot save path\"}}".into(),
+    )])
+    .await;
+    let backend = Backend::from_profile(&profile(&url)).unwrap();
+    let reg = SlotRegistry::new("t2", true);
+    let m = reg.for_backend(&backend).unwrap();
+    drop(m.acquire("A", &backend).await);
+    assert!(m.acquire("B", &backend).await.cold);
+    assert!(!m.parking().await);
+    // No more slot calls: the scripted server has no more answers, so a call would fail the test by hanging.
+    assert!(m.acquire("A", &backend).await.cold);
+    assert_eq!(m.stats().await.failures, 1);
+}

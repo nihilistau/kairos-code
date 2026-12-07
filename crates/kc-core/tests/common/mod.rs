@@ -40,12 +40,17 @@ pub fn answer(text: &str, prompt: u64, cached: u64) -> String {
 }
 
 pub async fn serve(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    serve_status(bodies.into_iter().map(|b| (200, b)).collect()).await
+}
+
+/// Like `serve`, with a status code per answer.
+pub async fn serve_status(bodies: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let seen2 = seen.clone();
     tokio::spawn(async move {
-        for body in bodies {
+        for (status, body) in bodies {
             let (mut sock, _) = listener.accept().await.unwrap();
             let mut buf = Vec::new();
             let mut tmp = [0u8; 65536];
@@ -71,8 +76,9 @@ pub async fn serve(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
                 .lock()
                 .unwrap()
                 .push(serde_json::from_str(&req).unwrap());
-            let head =
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+            let head = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+            );
             let _ = sock.write_all(format!("{head}{body}").as_bytes()).await;
         }
     });
