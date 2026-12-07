@@ -138,3 +138,24 @@
   against the local server (renders, warms, exits with the resume hint) and driven in tests, but not used by hand
   for a long session yet.
 - Next: that long session (on this repo), fixing whatever it turns up, then M4.
+
+## 2026-12-07 — M3 long session, first attempt (dogfood)
+- `kc run` on a worktree of this repo, local server, three tasks from a prompt file (a `fetch` tool with
+  `Fetch(domain)` rules, a TUI `/export`, tests for `summarize`/`system_prompt`). Stopped by hand after 63
+  requests and ~45 min on task 1 with **no file edited**: it read nearly every file of the workspace whole, hit the
+  75% threshold, compacted (3 times: 105k→18k in 245 s, 98k→13k in 146 s, 100k→8k in 124 s), then read the same
+  files again. The summaries were good (task, a 7-step plan, key facts), so the loss was after them: the carried
+  todo list still said "reading in progress", the note ended with a bare "Continue from here." and CLAUDE.md says
+  to read PLAN.md first.
+- Fix: the compaction note now says to trust the summary, not re-read what it covers or redo finished steps
+  (docs included), update a stale todo list and read only the lines about to change; the system prompt says to
+  grep large files and read just those lines. Rerun pending.
+
+## 2026-12-07 — M4 orchestration, cloud-only arm
+- `kc eval --arm team -P openrouter-glm-5.3 --worker openrouter-qwen4-35b-a3b --max-spend 3`: **75/75, 1613 s,
+  $0.35** (orchestrator $0.27, 72 requests, 98% cached; three subagents, 95 requests, 149k output tokens).
+- All three subagents (implementation, tests, review) ran out of turns: the orchestrator gave them 40, 30 and 25.
+  Their "reports" were their last half-sentence ("(no report)", "let me diagnose:"), so the orchestrator redid
+  the finishing work itself; the score is mostly GLM's. Fix: a subagent that stops on a budget gets one more
+  tool-free request for a handover (done, checked, left, next), and the orchestrator note says to leave
+  `max_turns` alone unless a piece is small. Rerun of this arm pending.

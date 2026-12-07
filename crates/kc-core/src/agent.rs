@@ -303,6 +303,7 @@ pub fn system_prompt(
          - Paths are relative to the project folder.\n\
          - Read a file before editing it. edit needs old_string to match exactly once; prefer it to rewriting \
          whole files.\n\
+         - In large files, grep for what you need and read just those lines (offset/limit).\n\
          - Run tests and commands with shell. Keep output short (quiet flags, head/tail).\n\
          - For multi-step work, keep a todo list.\n\
          - When the task is complete, reply with a short summary and no tool call.",
@@ -798,7 +799,11 @@ impl Agent {
         if !todos.is_empty() {
             text.push_str(&format!("\n\nYour todo list:\n{todos}"));
         }
-        text.push_str("\n\nContinue from here.");
+        text.push_str(
+            "\n\nTrust this summary: don't re-read files to learn again what it already says, and don't redo \
+             steps it lists as done (that includes reading the project's docs). Bring the todo list up to date if \
+             it is stale, then go on with the next step, reading only the lines you are about to change.",
+        );
         let mut fresh = vec![self.messages[0].clone(), Message::user(text)];
         fresh.extend(tail);
         if let Some(s) = &mut self.session {
