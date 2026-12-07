@@ -74,6 +74,29 @@ impl Backend {
         }
     }
 
+    /// The llama-server this backend talks to, if it is one: requests to it share its slots.
+    pub fn slot_server(&self) -> Option<String> {
+        match self {
+            Self::OpenAi(o) => o.slot_server(),
+            _ => None,
+        }
+    }
+
+    /// Saves or restores a llama-server slot; see `OpenAiCompat::slot_action`.
+    pub async fn slot_action(
+        &self,
+        slot: u32,
+        action: openai::SlotAction,
+        filename: &str,
+    ) -> Result<f64, ProviderError> {
+        match self {
+            Self::OpenAi(o) => o.slot_action(slot, action, filename).await,
+            _ => Err(ProviderError::Unsupported(
+                "slot save/restore needs llama-server".into(),
+            )),
+        }
+    }
+
     /// True when this backend takes a reasoning budget itself; otherwise `chat` enforces it.
     pub fn caps_reasoning(&self) -> bool {
         !matches!(self, Self::OpenAi(o) if o.dialect == Dialect::Generic)

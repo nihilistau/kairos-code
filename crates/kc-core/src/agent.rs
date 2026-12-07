@@ -7,6 +7,7 @@ use crate::instructions::Instructions;
 use crate::permissions::{Policy, Verdict, suggest_rule};
 use crate::runlog::RunLog;
 use crate::session::SessionStore;
+use crate::slots::SlotManager;
 use kc_config::settings::{self, List, Mode, Rule, Source};
 use kc_providers::{
     Backend, ChatRequest, Completion, FinishReason, Message, ReasoningControl, Role, StreamEvent,
@@ -15,6 +16,8 @@ use kc_providers::{
 use kc_tools::{Ctx, Tool};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
@@ -43,6 +46,32 @@ pub struct Config {
     pub compact_at: f32,
     /// Project instructions, added to the system prompt.
     pub instructions: Option<Instructions>,
+    /// What this agent is for in a team (orchestrator, worker, reviewer), added to the system prompt.
+    pub role_note: Option<String>,
+}
+
+impl Config {
+    /// A profile's defaults: its sampler, context and reasoning; planning turns think with its budget.
+    pub fn from_profile(p: &kc_config::profile::Profile) -> Self {
+        let reasoning = ReasoningControl {
+            enabled: p.reasoning.thinking,
+            budget: p.reasoning.budget,
+        };
+        Self {
+            reasoning,
+            plan_reasoning: Some(ReasoningControl {
+                enabled: true,
+                budget: reasoning.budget.or(Some(8000)),
+            }),
+            max_tokens: p.sampler.max_tokens,
+            temperature: p.sampler.temperature,
+            top_p: p.sampler.top_p,
+            top_k: p.sampler.top_k,
+            min_p: p.sampler.min_p,
+            context: p.context,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for Config {
@@ -61,7 +90,36 @@ impl Default for Config {
             keep_reasoning: false,
             compact_at: DEFAULT_COMPACT_AT,
             instructions: None,
+            role_note: None,
         }
+    }
+}
+
+pub type ToolFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
+
+/// A tool that waits on something other than the disk or a process: another agent, a person. Always
+/// allowed by the permission policy (it acts only on the agent's own team), run on the async runtime.
+pub trait AsyncTool: Send + Sync {
+    fn def(&self) -> ToolDef;
+    fn call(&self, args: Value, cancel: CancellationToken) -> ToolFuture;
+}
+
+/// Money spent on cloud models, shared by every agent in a team, with an optional cap.
+#[derive(Debug, Default)]
+pub struct Spend {
+    pub used: Mutex<f64>,
+    pub cap: Option<f64>,
+}
+
+impl Spend {
+    pub fn add(&self, d: f64) {
+        *self.used.lock().expect("spend lock") += d;
+    }
+    pub fn used(&self) -> f64 {
+        *self.used.lock().expect("spend lock")
+    }
+    pub fn over(&self) -> bool {
+        self.cap.is_some_and(|c| self.used() >= c)
     }
 }
 
@@ -133,6 +191,8 @@ pub enum StopReason {
     Done,
     MaxTurns,
     TokenBudget,
+    /// The team's cloud spending cap was reached.
+    SpendCap,
     ContextFull,
     Cancelled,
 }
@@ -158,6 +218,26 @@ pub struct Totals {
     pub wall_s: f64,
 }
 
+impl Totals {
+    /// Adds another agent's numbers (a team's subagents into the orchestrator's, for one summary row).
+    pub fn add(&mut self, o: &Totals) {
+        self.requests += o.requests;
+        self.prompt_tokens += o.prompt_tokens;
+        self.cached_tokens += o.cached_tokens;
+        self.completion_tokens += o.completion_tokens;
+        self.reasoning_tokens += o.reasoning_tokens;
+        self.prefill_ms += o.prefill_ms;
+        self.decode_ms += o.decode_ms;
+        self.tool_calls += o.tool_calls;
+        self.tool_errors += o.tool_errors;
+        self.refused += o.refused;
+        self.repairs += o.repairs;
+        self.cache_warnings += o.cache_warnings;
+        self.compactions += o.compactions;
+        self.cost += o.cost;
+    }
+}
+
 pub struct Agent {
     backend: Backend,
     tools: Vec<Arc<dyn Tool>>,
@@ -168,6 +248,11 @@ pub struct Agent {
     session: Option<SessionStore>,
     approver: Option<mpsc::UnboundedSender<Approval>>,
     steer: Arc<Mutex<Vec<String>>>,
+    /// Names this agent to the slot manager and in logs.
+    pub id: String,
+    slots: Option<Arc<SlotManager>>,
+    async_tools: Vec<Arc<dyn AsyncTool>>,
+    spend: Option<Arc<Spend>>,
     pub messages: Vec<Message>,
     pub totals: Totals,
     last_prompt: u64,
@@ -197,7 +282,11 @@ current state and what is left to do, in order; exact paths, names and error mes
 the summary only, as plain text, in under 400 words. Do not call tools.";
 
 /// The fixed system prompt. Kept short: every token here is prefilled on the first request of every run.
-pub fn system_prompt(ctx: &Ctx, instructions: Option<&Instructions>) -> String {
+pub fn system_prompt(
+    ctx: &Ctx,
+    instructions: Option<&Instructions>,
+    role_note: Option<&str>,
+) -> String {
     let os = if cfg!(windows) {
         "Windows"
     } else {
@@ -219,6 +308,14 @@ pub fn system_prompt(ctx: &Ctx, instructions: Option<&Instructions>) -> String {
          - When the task is complete, reply with a short summary and no tool call.",
         root = ctx.root.display()
     );
+    if let Some(r) = role_note {
+        s.push_str(
+            "
+
+",
+        );
+        s.push_str(r);
+    }
     if let Some(i) = instructions {
         s.push_str(&format!(
             "\n\nProject instructions (from {}):\n{}",
@@ -245,6 +342,7 @@ impl Agent {
         let messages = vec![Message::system(system_prompt(
             &ctx,
             cfg.instructions.as_ref(),
+            cfg.role_note.as_deref(),
         ))];
         Self {
             backend,
@@ -256,6 +354,10 @@ impl Agent {
             session: None,
             approver: None,
             steer: Arc::default(),
+            id: "main".into(),
+            slots: None,
+            async_tools: Vec::new(),
+            spend: None,
             messages,
             totals: Totals::default(),
             last_prompt: 0,
@@ -300,6 +402,34 @@ impl Agent {
         self.last_prompt = 0;
         self.last_seen = 0;
         self.seen_len = 0;
+    }
+
+    /// Takes turns on a shared llama-server slot with the other agents using `slots`.
+    pub fn set_slots(&mut self, slots: Arc<SlotManager>) {
+        self.slots = Some(slots);
+    }
+
+    pub fn add_async_tool(&mut self, t: Arc<dyn AsyncTool>) {
+        self.async_tools.push(t);
+    }
+
+    pub fn set_spend(&mut self, s: Arc<Spend>) {
+        self.spend = Some(s);
+    }
+
+    pub fn backend(&self) -> &Backend {
+        &self.backend
+    }
+
+    /// The slot for one request; None without a shared slot. A cold slot means the next prompt re-prefills,
+    /// so the cache check is skipped for it.
+    async fn take_slot(&mut self) -> Option<crate::slots::SlotGuard> {
+        let s = self.slots.clone()?;
+        let g = s.acquire(&self.id, &self.backend).await;
+        if g.cold {
+            self.last_prompt = 0;
+        }
+        Some(g)
     }
 
     /// Tool calls that need approval go to this channel instead of being refused.
@@ -360,6 +490,7 @@ impl Agent {
                 description: t.description().into(),
                 parameters: t.schema(),
             })
+            .chain(self.async_tools.iter().map(|t| t.def()))
             .collect()
     }
 
@@ -484,6 +615,9 @@ impl Agent {
             {
                 break StopReason::TokenBudget;
             }
+            if self.spend.as_ref().is_some_and(|s| s.over()) {
+                break StopReason::SpendCap;
+            }
             let context = u64::from(self.cfg.context);
             let est = self.next_prompt_estimate();
             let room = context.saturating_sub(est);
@@ -506,8 +640,10 @@ impl Agent {
             req.max_tokens = req
                 .max_tokens
                 .map(|m| m.min(u32::try_from(room).unwrap_or(u32::MAX)));
+            let slot = self.take_slot().await;
             let mut fwd = |e: StreamEvent| on(Event::Model(e));
             let c = self.backend.chat(&req, &mut fwd, cancel).await?;
+            drop(slot);
             self.account(*turns, &c, on);
             let finish = c.finish;
             let mut kept = c.message.clone();
@@ -568,7 +704,9 @@ impl Agent {
         req.messages.push(Message::user(COMPACT_PROMPT));
         let room = u64::from(self.cfg.context).saturating_sub(before + 300);
         req.max_tokens = Some(SUMMARY_MAX.min(u32::try_from(room).unwrap_or(u32::MAX)));
+        let slot = self.take_slot().await;
         let c = self.backend.chat(&req, &mut |_| {}, cancel).await?;
+        drop(slot);
         self.account(0, &c, on);
         let summary = c.message.content.trim().to_owned();
         if c.finish == FinishReason::Cancelled || summary.is_empty() {
@@ -683,6 +821,9 @@ impl Agent {
         t.reasoning_tokens += u.reasoning_tokens.unwrap_or(0);
         t.repairs += c.repairs.len() as u32;
         t.cost += u.cost.unwrap_or(0.0);
+        if let (Some(s), Some(c)) = (&self.spend, u.cost) {
+            s.add(c);
+        }
         if let Some(s) = &c.server_timings {
             t.prefill_ms += s.prompt_ms;
             t.decode_ms += s.predicted_ms;
@@ -779,6 +920,39 @@ impl Agent {
         cancel: &CancellationToken,
     ) -> String {
         self.totals.tool_calls += 1;
+        if let Some(t) = self
+            .async_tools
+            .iter()
+            .find(|t| t.def().name == name)
+            .cloned()
+        {
+            let summary = summarize(name, args);
+            on(Event::ToolStart {
+                name: name.into(),
+                summary: summary.clone(),
+                args: args.clone(),
+            });
+            let t0 = Instant::now();
+            let res = t.call(args.clone(), cancel.clone()).await;
+            let (ok, text) = match res {
+                Ok(t) => (true, t),
+                Err(e) => {
+                    self.totals.tool_errors += 1;
+                    (false, format!("error: {e}"))
+                }
+            };
+            self.log.write(
+                "tool",
+                json!({"tool": name, "summary": summary, "ok": ok,
+                       "ms": t0.elapsed().as_millis() as u64, "output": kc_tools::clip(&text, 2000)}),
+            );
+            on(Event::ToolEnd {
+                name: name.into(),
+                ok,
+                preview: kc_tools::clip(&text, 2000),
+            });
+            return text;
+        }
         let Some(tool) = self.tools.iter().find(|t| t.name() == name).cloned() else {
             self.totals.tool_errors += 1;
             return format!("error: no tool named {name:?}");

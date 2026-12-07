@@ -30,6 +30,7 @@ impl Decision {
     }
 }
 
+#[derive(Clone)]
 pub struct Policy {
     pub settings: Settings,
     pub root: PathBuf,

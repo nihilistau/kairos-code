@@ -1,6 +1,6 @@
 //! `kc run`: the agent, headless.
 
-use crate::common::{ModelArgs, Printer};
+use crate::common::{ModelArgs, Printer, TeamArgs};
 use kc_config::settings::{Mode, Settings};
 use kc_core::agent::{Agent, Config, DEFAULT_COMPACT_AT, StopReason, Totals};
 use kc_core::permissions::Policy;
@@ -26,6 +26,8 @@ pub struct RunArgs {
     pub model: ModelArgs,
     #[command(flatten)]
     pub perms: PermArgs,
+    #[command(flatten)]
+    pub team: TeamArgs,
     /// Model requests allowed before stopping.
     #[arg(long, default_value_t = 60)]
     pub max_turns: u32,
@@ -84,29 +86,23 @@ pub fn build_agent(
     max_turns: u32,
     max_total_tokens: Option<u64>,
     log: RunLog,
+    role_note: Option<String>,
 ) -> Result<(kc_config::profile::Profile, Agent), Box<dyn std::error::Error>> {
     let (p, backend) = model.load()?;
-    let reasoning = model.reasoning(&p);
-    // Planning turns think (with the profile's budget) unless thinking was switched off outright.
-    let plan_reasoning = (!model.no_think).then_some(kc_providers::ReasoningControl {
-        enabled: true,
-        budget: reasoning.budget.or(Some(8000)),
-    });
-    let cfg = Config {
-        max_turns,
-        max_total_tokens,
-        reasoning,
-        plan_reasoning,
-        max_tokens: model.max_tokens.or(p.sampler.max_tokens),
-        temperature: p.sampler.temperature,
-        top_p: p.sampler.top_p,
-        top_k: p.sampler.top_k,
-        min_p: p.sampler.min_p,
-        context: p.context,
-        keep_reasoning: false,
-        compact_at: model.compact_at.unwrap_or(DEFAULT_COMPACT_AT),
-        instructions: kc_core::instructions::find(root),
-    };
+    let mut cfg = Config::from_profile(&p);
+    cfg.reasoning = model.reasoning(&p);
+    if model.no_think {
+        // Thinking switched off outright: planning turns too.
+        cfg.plan_reasoning = None;
+    } else if let Some(pr) = &mut cfg.plan_reasoning {
+        pr.budget = cfg.reasoning.budget.or(pr.budget);
+    }
+    cfg.max_turns = max_turns;
+    cfg.max_total_tokens = max_total_tokens;
+    cfg.max_tokens = model.max_tokens.or(p.sampler.max_tokens);
+    cfg.compact_at = model.compact_at.unwrap_or(DEFAULT_COMPACT_AT);
+    cfg.instructions = kc_core::instructions::find(root);
+    cfg.role_note = role_note;
     let agent = Agent::new(backend, kc_tools::Ctx::new(root), policy, cfg, log);
     Ok((p, agent))
 }
@@ -132,6 +128,7 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
         None => RunLog::none(),
     };
     let mode = policy.mode();
+    let team_policy = policy.clone();
     let (p, mut agent) = build_agent(
         &root,
         &a.model,
@@ -139,6 +136,7 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
         a.max_turns,
         a.max_total_tokens,
         log,
+        a.team.role_note(),
     )?;
     let (prefix, exact) = agent.prefix_tokens().await;
     eprintln!(
@@ -175,6 +173,36 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("session {} (kc resume {})", store.id, store.id);
         agent.attach_session(store, true);
     }
+    let team = if a.team.enabled() {
+        let base = crate::tui::sessions_dir(&root).unwrap_or_else(std::env::temp_dir);
+        let name = match agent.session_id() {
+            Some(id) => format!("{id}-team"),
+            None => format!("{}-team", kc_core::session::new_id()),
+        };
+        let (tx, mut rx) =
+            tokio::sync::mpsc::unbounded_channel::<(String, kc_core::agent::Event)>();
+        tokio::spawn(async move {
+            while let Some((id, e)) = rx.recv().await {
+                if let Some(l) = crate::common::sub_line(&id, &e) {
+                    eprintln!("\x1b[2m{l}\x1b[0m");
+                }
+            }
+        });
+        let h = a.team.attach(
+            &mut agent,
+            &root,
+            team_policy,
+            base.join(name),
+            None,
+            Some(tx),
+        )?;
+        if let Some(h) = &h {
+            eprintln!("team folder {}", h.team.dir().display());
+        }
+        h
+    } else {
+        None
+    };
     let cancel = CancellationToken::new();
     let c2 = cancel.clone();
     tokio::spawn(async move {
@@ -194,6 +222,10 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
         if stop == StopReason::Cancelled {
             break;
         }
+    }
+    if let Some(h) = &team {
+        h.team.shutdown();
+        eprintln!("{}", h.summary().await);
     }
     Ok(())
 }

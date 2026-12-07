@@ -1,0 +1,485 @@
+//! Orchestration: an orchestrator agent hands tasks to worker and reviewer subagents through tools.
+//!
+//! - `delegate` starts a subagent with a brief, the files in scope and a budget. By default it waits for the
+//!   subagent's first question or its report; with `background` it returns at once (cloud workers can then
+//!   run side by side).
+//! - `wait` returns a subagent's next question or its final report; `reply` answers a question and waits
+//!   again; `cancel` stops one.
+//! - Subagents call `message_orchestrator` with a question or blocker (and wait for the answer) or a progress
+//!   note (and carry on).
+//!
+//! Every message goes to a mailbox file (`mail.jsonl`) in the team folder, next to one run log per agent.
+//! Subagents on the local server share its one slot through the slot registry, which parks KV between them.
+
+use crate::agent::{
+    Agent, Approval, AsyncTool, Config, Event, Spend, StopReason, ToolFuture, Totals,
+};
+use crate::instructions::Instructions;
+use crate::permissions::Policy;
+use crate::runlog::RunLog;
+use crate::slots::SlotRegistry;
+use kc_config::profile::Profile;
+use kc_providers::{Backend, Role, ToolDef};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+/// How one role runs.
+#[derive(Clone)]
+pub struct RoleSpec {
+    pub profile: Profile,
+    /// Model requests a subagent gets unless the brief asks for fewer.
+    pub max_turns: u32,
+    pub max_total_tokens: Option<u64>,
+    pub wall: Option<Duration>,
+}
+
+pub struct TeamConfig {
+    pub root: PathBuf,
+    /// "worker" and "reviewer" (reviewer falls back to worker).
+    pub roles: HashMap<String, RoleSpec>,
+    pub policy: Policy,
+    /// Mailbox and per-agent logs.
+    pub dir: PathBuf,
+    pub spend: Arc<Spend>,
+    pub slots: Arc<SlotRegistry>,
+    /// Subagents' permission prompts go here too (the TUI); None refuses them (headless).
+    pub approver: Option<mpsc::UnboundedSender<Approval>>,
+    pub instructions: Option<Instructions>,
+    /// Subagents' events, tagged with their id, for printing.
+    pub events: Option<mpsc::UnboundedSender<(String, Event)>>,
+    pub compact_at: f32,
+}
+
+pub const ORCHESTRATOR_NOTE: &str = "You are the orchestrator of a small team. Break the task into pieces and \
+write them to .kc/plan.md: one line per task with its owner and an acceptance check. Give each piece to a worker \
+with `delegate`: a self-contained brief (the worker sees nothing of this conversation), the files in scope and a \
+turn budget. Workers share this project folder and run one at a time on the local model. Answer their questions \
+with `reply`. Check each result yourself or delegate a check to a `reviewer` against the acceptance check, send \
+work back with notes if it fails, and tick the task in .kc/plan.md when it passes. Do small edits yourself when \
+delegating would cost more. Finish with a short summary.";
+
+fn subagent_note(role: &str) -> String {
+    let what = if role == "reviewer" {
+        "You are a reviewer subagent. Check the work described in the brief against its acceptance check: read \
+         the code, run the tests or commands that prove it. Don't change files unless the brief says so. End with \
+         PASS or FAIL on the first line, then what you checked and, for FAIL, what has to change."
+    } else {
+        "You are a worker subagent. Do the task in the brief and nothing else. Check your work (build, run the \
+         tests) before you finish. End with a short report: what you changed (files), what you ran to check it \
+         and what it showed, and anything left open."
+    };
+    format!(
+        "{what} You work for an orchestrator, not a person. If you are blocked or need a decision only it can \
+         make, call message_orchestrator with kind question or blocker and wait for the answer; use kind \
+         progress for a note it should see while you keep working."
+    )
+}
+
+enum Out {
+    Question(String),
+    Progress(String),
+    Report {
+        text: String,
+        stop: String,
+        totals: Totals,
+    },
+}
+
+struct Sub {
+    role: String,
+    profile: String,
+    reply: mpsc::UnboundedSender<String>,
+    out: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Out>>>,
+    cancel: CancellationToken,
+}
+
+pub struct Team {
+    cfg: TeamConfig,
+    subs: Mutex<HashMap<String, Sub>>,
+    next: AtomicU32,
+    mail: Mutex<RunLog>,
+    /// Totals of finished subagents, for the run's summary.
+    pub finished: Mutex<Vec<(String, String, Totals)>>,
+}
+
+impl Team {
+    pub fn new(cfg: TeamConfig) -> std::io::Result<Arc<Self>> {
+        std::fs::create_dir_all(&cfg.dir)?;
+        let mail = RunLog::to_file(&cfg.dir.join("mail.jsonl"))?;
+        Ok(Arc::new(Self {
+            cfg,
+            subs: Mutex::default(),
+            next: AtomicU32::new(1),
+            mail: Mutex::new(mail),
+            finished: Mutex::default(),
+        }))
+    }
+
+    pub fn dir(&self) -> &PathBuf {
+        &self.cfg.dir
+    }
+
+    fn mail(&self, from: &str, to: &str, kind: &str, text: &str) {
+        self.mail.lock().expect("mail lock").write(
+            "mail",
+            json!({"from": from, "to": to, "kind": kind, "text": text}),
+        );
+    }
+
+    /// The orchestrator's tools.
+    pub fn tools(self: &Arc<Self>) -> Vec<Arc<dyn AsyncTool>> {
+        ["delegate", "wait", "reply", "cancel"]
+            .into_iter()
+            .map(|k| {
+                Arc::new(OrchTool {
+                    team: self.clone(),
+                    kind: k,
+                }) as Arc<dyn AsyncTool>
+            })
+            .collect()
+    }
+
+    /// Stops every subagent still running (when the orchestrator's run ends).
+    pub fn shutdown(&self) {
+        for s in self.subs.lock().expect("subs lock").values() {
+            s.cancel.cancel();
+        }
+    }
+
+    fn role(&self, name: &str) -> Result<RoleSpec, String> {
+        self.cfg
+            .roles
+            .get(name)
+            .or_else(|| self.cfg.roles.get("worker"))
+            .cloned()
+            .ok_or_else(|| format!("no profile for role {name:?}"))
+    }
+
+    fn start(self: &Arc<Self>, args: &Value) -> Result<String, String> {
+        let role = args["role"].as_str().unwrap_or("worker").to_owned();
+        if role != "worker" && role != "reviewer" {
+            return Err(format!("role must be worker or reviewer, not {role:?}"));
+        }
+        let task = args["task"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .ok_or("missing task")?;
+        if self.cfg.spend.over() {
+            return Err("the team's spending cap is reached; finish without more subagents".into());
+        }
+        let spec = self.role(&role)?;
+        let n = self.next.fetch_add(1, Ordering::Relaxed);
+        let id = format!("{}{n}", if role == "reviewer" { "r" } else { "w" });
+        let max_turns = args["max_turns"]
+            .as_u64()
+            .map_or(spec.max_turns, |m| (m as u32).min(spec.max_turns));
+
+        let backend = Backend::from_profile(&spec.profile).map_err(|e| e.to_string())?;
+        let mut cfg = Config::from_profile(&spec.profile);
+        cfg.max_turns = max_turns;
+        cfg.max_total_tokens = spec.max_total_tokens;
+        cfg.compact_at = self.cfg.compact_at;
+        cfg.instructions = self.cfg.instructions.clone();
+        cfg.role_note = Some(subagent_note(&role));
+        let log = RunLog::to_file(&self.cfg.dir.join(format!("{id}.jsonl")))
+            .map_err(|e| e.to_string())?;
+        let mut agent = Agent::new(
+            backend,
+            kc_tools::Ctx::new(&self.cfg.root),
+            self.cfg.policy.clone(),
+            cfg,
+            log,
+        );
+        agent.id = id.clone();
+        agent.set_spend(self.cfg.spend.clone());
+        if let Some(s) = self.cfg.slots.for_backend(agent.backend()) {
+            agent.set_slots(s);
+        }
+        if let Some(a) = &self.cfg.approver {
+            agent.set_approver(a.clone());
+        }
+        let (out_tx, out_rx) = mpsc::unbounded_channel();
+        let (reply_tx, reply_rx) = mpsc::unbounded_channel();
+        let reply_rx = Arc::new(tokio::sync::Mutex::new(reply_rx));
+        agent.add_async_tool(Arc::new(MessageTool {
+            team: self.clone(),
+            id: id.clone(),
+            out: out_tx.clone(),
+            reply: reply_rx,
+        }));
+
+        let mut brief = task.trim().to_owned();
+        if let Some(files) = args["files"].as_array().filter(|f| !f.is_empty()) {
+            let list: Vec<&str> = files.iter().filter_map(Value::as_str).collect();
+            brief.push_str(&format!("\n\nFiles in scope: {}", list.join(", ")));
+        }
+        self.mail("orchestrator", &id, "delegate", &brief);
+
+        let cancel = CancellationToken::new();
+        if let Some(w) = spec.wall {
+            let c = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(w).await;
+                c.cancel();
+            });
+        }
+        self.subs.lock().expect("subs lock").insert(
+            id.clone(),
+            Sub {
+                role: role.clone(),
+                profile: spec.profile.name.clone(),
+                reply: reply_tx,
+                out: Arc::new(tokio::sync::Mutex::new(out_rx)),
+                cancel: cancel.clone(),
+            },
+        );
+        let events = self.cfg.events.clone();
+        let id2 = id.clone();
+        tokio::spawn(async move {
+            let mut on = |e: Event| {
+                if let Some(tx) = &events {
+                    let _ = tx.send((id2.clone(), e));
+                }
+            };
+            let res = agent.run(&brief, &mut on, &cancel).await;
+            let (text, stop) = match res {
+                Ok(stop) => {
+                    let text = agent
+                        .messages
+                        .iter()
+                        .rev()
+                        .find(|m| m.role == Role::Assistant && !m.content.trim().is_empty())
+                        .map(|m| m.content.trim().to_owned())
+                        .unwrap_or_else(|| "(no report)".into());
+                    let stop = match stop {
+                        StopReason::Cancelled if cancel.is_cancelled() => {
+                            "cancelled or out of time"
+                        }
+                        StopReason::Done => "done",
+                        StopReason::MaxTurns => "turn budget used up",
+                        StopReason::TokenBudget => "token budget used up",
+                        StopReason::SpendCap => "spending cap reached",
+                        StopReason::ContextFull => "context full",
+                        StopReason::Cancelled => "cancelled",
+                    };
+                    (text, stop.to_owned())
+                }
+                Err(e) => (format!("error: {e}"), "error".to_owned()),
+            };
+            let _ = out_tx.send(Out::Report {
+                text,
+                stop,
+                totals: agent.totals.clone(),
+            });
+        });
+        Ok(id)
+    }
+
+    /// The next question or the report from `id`. Progress notes that arrive first are included.
+    async fn wait(&self, id: &str, cancel: &CancellationToken) -> Result<String, String> {
+        let out = {
+            let subs = self.subs.lock().expect("subs lock");
+            subs.get(id)
+                .ok_or_else(|| format!("no running subagent {id:?}"))?
+                .out
+                .clone()
+        };
+        let mut rx = out.lock().await;
+        let mut notes = Vec::new();
+        loop {
+            let msg = tokio::select! {
+                m = rx.recv() => m,
+                _ = cancel.cancelled() => return Err("interrupted".into()),
+            };
+            match msg {
+                None => return Err(format!("{id} stopped without a report")),
+                Some(Out::Progress(p)) => notes.push(p),
+                Some(Out::Question(q)) => {
+                    let mut s = notes_text(id, &notes);
+                    s.push_str(&format!(
+                        "{id} asks: {q}\nAnswer with reply (id {id}); it waits until you do."
+                    ));
+                    return Ok(s);
+                }
+                Some(Out::Report { text, stop, totals }) => {
+                    let sub = self.subs.lock().expect("subs lock").remove(id);
+                    let (role, profile) = sub.map(|s| (s.role, s.profile)).unwrap_or_default();
+                    self.mail(id, "orchestrator", "report", &text);
+                    let mut s = notes_text(id, &notes);
+                    s.push_str(&format!(
+                        "{id} ({role}, {profile}) finished: {stop}. {} requests, {} tool calls ({} failed), \
+                         {} output tokens{}.\nReport:\n{text}",
+                        totals.requests,
+                        totals.tool_calls,
+                        totals.tool_errors,
+                        totals.completion_tokens,
+                        if totals.cost > 0.0 {
+                            format!(", ${:.4}", totals.cost)
+                        } else {
+                            String::new()
+                        }
+                    ));
+                    self.finished.lock().expect("finished lock").push((
+                        id.to_owned(),
+                        role,
+                        totals,
+                    ));
+                    return Ok(s);
+                }
+            }
+        }
+    }
+
+    fn send_reply(&self, id: &str, text: &str) -> Result<(), String> {
+        let subs = self.subs.lock().expect("subs lock");
+        let s = subs
+            .get(id)
+            .ok_or_else(|| format!("no running subagent {id:?}"))?;
+        s.reply
+            .send(text.to_owned())
+            .map_err(|_| format!("{id} is no longer listening"))?;
+        drop(subs);
+        self.mail("orchestrator", id, "reply", text);
+        Ok(())
+    }
+
+    fn cancel(&self, id: &str) -> Result<(), String> {
+        let subs = self.subs.lock().expect("subs lock");
+        let s = subs
+            .get(id)
+            .ok_or_else(|| format!("no running subagent {id:?}"))?;
+        s.cancel.cancel();
+        self.mail("orchestrator", id, "cancel", "");
+        Ok(())
+    }
+}
+
+fn notes_text(id: &str, notes: &[String]) -> String {
+    notes
+        .iter()
+        .map(|n| format!("{id} progress: {n}\n"))
+        .collect()
+}
+
+struct OrchTool {
+    team: Arc<Team>,
+    kind: &'static str,
+}
+
+impl AsyncTool for OrchTool {
+    fn def(&self) -> ToolDef {
+        let (description, parameters) = match self.kind {
+            "delegate" => (
+                "Start a subagent on a task. It sees only the brief, so make it self-contained. Waits for its \
+                 first question or its report unless background is true.",
+                json!({"type": "object", "properties": {
+                    "role": {"type": "string", "enum": ["worker", "reviewer"]},
+                    "task": {"type": "string", "description": "The brief: goal, context, acceptance check"},
+                    "files": {"type": "array", "items": {"type": "string"}},
+                    "max_turns": {"type": "integer"},
+                    "background": {"type": "boolean"}
+                }, "required": ["task"]}),
+            ),
+            "wait" => (
+                "Wait for a subagent's next question or its final report.",
+                json!({"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}),
+            ),
+            "reply" => (
+                "Answer a subagent's question, then wait for its next question or report.",
+                json!({"type": "object", "properties": {"id": {"type": "string"}, "text": {"type": "string"}},
+                       "required": ["id", "text"]}),
+            ),
+            _ => (
+                "Stop a subagent; returns what it reported.",
+                json!({"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}),
+            ),
+        };
+        ToolDef {
+            name: self.kind.into(),
+            description: description.into(),
+            parameters,
+        }
+    }
+
+    fn call(&self, args: Value, cancel: CancellationToken) -> ToolFuture {
+        let team = self.team.clone();
+        let kind = self.kind;
+        Box::pin(async move {
+            let id = args["id"].as_str().unwrap_or_default().to_owned();
+            match kind {
+                "delegate" => {
+                    let id = team.start(&args)?;
+                    if args["background"].as_bool() == Some(true) {
+                        Ok(format!(
+                            "started {id}; call wait with id {id} for its questions and report"
+                        ))
+                    } else {
+                        team.wait(&id, &cancel).await
+                    }
+                }
+                "wait" => team.wait(&id, &cancel).await,
+                "reply" => {
+                    team.send_reply(&id, args["text"].as_str().unwrap_or_default())?;
+                    team.wait(&id, &cancel).await
+                }
+                _ => {
+                    team.cancel(&id)?;
+                    team.wait(&id, &cancel).await
+                }
+            }
+        })
+    }
+}
+
+/// A subagent's line to the orchestrator.
+struct MessageTool {
+    team: Arc<Team>,
+    id: String,
+    out: mpsc::UnboundedSender<Out>,
+    reply: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<String>>>,
+}
+
+impl AsyncTool for MessageTool {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "message_orchestrator".into(),
+            description: "Send the orchestrator a question or blocker (waits for its answer) or a progress note \
+                          (returns at once)."
+                .into(),
+            parameters: json!({"type": "object", "properties": {
+                "kind": {"type": "string", "enum": ["question", "blocker", "progress"]},
+                "text": {"type": "string"}
+            }, "required": ["kind", "text"]}),
+        }
+    }
+
+    fn call(&self, args: Value, cancel: CancellationToken) -> ToolFuture {
+        let team = self.team.clone();
+        let id = self.id.clone();
+        let out = self.out.clone();
+        let reply = self.reply.clone();
+        Box::pin(async move {
+            let kind = args["kind"].as_str().unwrap_or("question").to_owned();
+            let text = args["text"].as_str().unwrap_or_default().to_owned();
+            team.mail(&id, "orchestrator", &kind, &text);
+            if kind == "progress" {
+                out.send(Out::Progress(text))
+                    .map_err(|_| "the orchestrator is gone".to_string())?;
+                return Ok("noted".into());
+            }
+            out.send(Out::Question(text))
+                .map_err(|_| "the orchestrator is gone".to_string())?;
+            let mut rx = reply.lock().await;
+            tokio::select! {
+                r = rx.recv() => r.map(|a| format!("orchestrator: {a}")).ok_or_else(|| "no answer".to_string()),
+                _ = cancel.cancelled() => Err("cancelled".into()),
+            }
+        })
+    }
+}

@@ -2,7 +2,7 @@
 //! (one prompt, or the four staged prompts the Claude Code baseline used), runs the hidden tests, and
 //! appends a row to `eval/results.csv`.
 
-use crate::common::{ModelArgs, Printer};
+use crate::common::{ModelArgs, Printer, TeamArgs};
 use crate::run::{PermArgs, build_agent, summary};
 use kc_config::settings::Mode;
 use kc_core::agent::{StopReason, Totals};
@@ -30,11 +30,14 @@ pub struct EvalArgs {
         default_value = r"D:\Files\Projects\test-project"
     )]
     pub bench: PathBuf,
-    /// single: one prompt; staged: plan, implement, test, review in one session.
-    #[arg(long, default_value = "staged", value_parser = ["single", "staged"])]
+    /// single: one prompt; staged: plan, implement, test, review in one session; team: the single prompt to
+    /// an orchestrator (-P) with subagents (--worker, required).
+    #[arg(long, default_value = "staged", value_parser = ["single", "staged", "team"])]
     pub arm: String,
     #[command(flatten)]
     pub model: ModelArgs,
+    #[command(flatten)]
+    pub team: TeamArgs,
     /// Model requests allowed per prompt.
     #[arg(long, default_value_t = 60)]
     pub max_turns: u32,
@@ -107,6 +110,10 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
     };
     let policy = perms.policy(&root)?;
     let log_path = root.join("_kc_log.jsonl");
+    if (a.arm == "team") != a.team.enabled() {
+        return Err("--arm team and --worker go together".into());
+    }
+    let team_policy = policy.clone();
     let (p, mut agent) = build_agent(
         &root,
         &a.model,
@@ -114,7 +121,26 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
         a.max_turns,
         None,
         RunLog::to_file(&log_path)?,
+        a.team.role_note(),
     )?;
+    let team = if a.team.enabled() {
+        let (tx, mut rx) =
+            tokio::sync::mpsc::unbounded_channel::<(String, kc_core::agent::Event)>();
+        tokio::spawn(async move {
+            while let Some((id, e)) = rx.recv().await {
+                if let Some(l) = crate::common::sub_line(&id, &e) {
+                    eprintln!("{l}");
+                }
+            }
+        });
+        // Team files stay outside the run folder, so the agents can't trip over them.
+        let dir = std::env::temp_dir().join(format!("kc-eval-{stamp}-team"));
+        eprintln!("team folder {}", dir.display());
+        a.team
+            .attach(&mut agent, &root, team_policy, dir, None, Some(tx))?
+    } else {
+        None
+    };
     let (prefix, exact) = agent.prefix_tokens().await;
     eprintln!(
         "kc eval | {} | arm {} | {} | fixed prefix {}{prefix} tokens",
@@ -131,7 +157,7 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
             c2.cancel();
         }
     });
-    let prompts: Vec<&str> = if a.arm == "single" {
+    let prompts: Vec<&str> = if a.arm != "staged" {
         vec![SINGLE]
     } else {
         STAGED.to_vec()
@@ -168,6 +194,16 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
     }
     let wall = t0.elapsed().as_secs_f64();
     eprintln!("{}", summary(StopReason::Done, &agent.totals));
+    let mut totals = agent.totals.clone();
+    let mut arm = a.arm.clone();
+    if let Some(h) = &team {
+        h.team.shutdown();
+        eprintln!("{}", h.summary().await);
+        for (_, _, t) in h.team.finished.lock().expect("finished lock").iter() {
+            totals.add(t);
+        }
+        arm = format!("team[{}]", a.team.worker.as_deref().unwrap_or(""));
+    }
 
     let s = score(&root, &hidden, a.hidden_total)?;
     let peeks = std::fs::read_to_string(&log_path)
@@ -177,19 +213,10 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
         .count();
     println!(
         "kc-{} {}: {}/{} passed ({} failed, {} errors) in {:.0}s",
-        a.arm, p.name, s.passed, s.total, s.failed, s.errors, wall
+        arm, p.name, s.passed, s.total, s.failed, s.errors, wall
     );
     append_row(
-        &a.results,
-        &stamp,
-        &a.arm,
-        &p,
-        &s,
-        wall,
-        &agent.totals,
-        peeks,
-        &stops,
-        &root,
+        &a.results, &stamp, &arm, &p, &s, wall, &totals, peeks, &stops, &root,
     )?;
     Ok(())
 }
