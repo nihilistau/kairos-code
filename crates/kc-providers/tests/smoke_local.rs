@@ -5,7 +5,7 @@
 //! Uses the profile in `KC_PROFILE`, or `profiles/qwen4-35b-local.toml`. Does not start a server: the
 //! local llama-server holds the GPU, so this only talks to the one that is already up.
 
-use kc_core::profile::Profile;
+use kc_config::profile::Profile;
 use kc_providers::LlamaTimings;
 use std::path::PathBuf;
 

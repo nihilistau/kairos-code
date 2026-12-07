@@ -1,1 +1,146 @@
-//! read / write / edit / glob / grep / shell / web fetch / todo tools (M2).
+//! The agent's tools: read, write, edit, glob, grep, shell and a todo list.
+//!
+//! Tools are synchronous (the agent loop runs them on a blocking thread) and return text for the model.
+//! Errors are text too: a failed tool call is information for the model, not a crash.
+
+mod fs;
+mod search;
+mod shell;
+mod todo;
+
+pub use shell::{ShellKind, kill_tree};
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// What a tool does, for the permission policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Reads files (subject: a path).
+    Read,
+    /// Writes files (subject: a path).
+    Write,
+    /// Runs a command (subject: the command line).
+    Exec,
+    /// Touches only the agent's own state.
+    Internal,
+}
+
+pub struct Ctx {
+    /// The project root; relative paths resolve against it and commands run in it.
+    pub root: PathBuf,
+    pub shell: ShellKind,
+    pub default_timeout: Duration,
+    pub todos: Arc<Mutex<Vec<todo::Item>>>,
+}
+
+impl Ctx {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            shell: ShellKind::default_for_os(),
+            default_timeout: Duration::from_secs(120),
+            todos: Arc::default(),
+        }
+    }
+
+    /// `p` resolved against the root, with `.` and `..` folded (no filesystem access).
+    pub fn resolve(&self, p: &str) -> PathBuf {
+        normalize(&self.root.join(p))
+    }
+}
+
+/// Folds `.` and `..` without touching the disk.
+pub fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+pub type ToolResult = Result<String, String>;
+
+pub trait Tool: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn description(&self) -> &'static str;
+    /// JSON schema of the arguments.
+    fn schema(&self) -> Value;
+    fn access(&self) -> Access;
+    /// The path or command the permission policy checks, if any.
+    fn subject(&self, args: &Value) -> Option<String> {
+        match self.access() {
+            Access::Read | Access::Write => {
+                args.get("path").and_then(Value::as_str).map(str::to_owned)
+            }
+            Access::Exec => args
+                .get("command")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            Access::Internal => None,
+        }
+    }
+    fn run(&self, args: &Value, ctx: &Ctx) -> ToolResult;
+}
+
+/// All built-in tools.
+pub fn builtin() -> Vec<Box<dyn Tool>> {
+    vec![
+        Box::new(fs::Read),
+        Box::new(fs::Write),
+        Box::new(fs::Edit),
+        Box::new(search::Glob),
+        Box::new(search::Grep),
+        Box::new(shell::Shell),
+        Box::new(todo::Todo),
+    ]
+}
+
+pub(crate) fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("missing string argument {key:?}"))
+}
+
+pub(crate) fn arg_u64(args: &Value, key: &str) -> Option<u64> {
+    args.get(key)
+        .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+}
+
+/// Keeps the head and tail of long output so the model sees how it started and ended.
+pub fn clip(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_owned();
+    }
+    let head = floor(s, max * 2 / 3);
+    let tail_start = ceil(s, s.len() - (max - head.len()));
+    format!(
+        "{head}\n... [{} characters cut] ...\n{}",
+        tail_start - head.len(),
+        &s[tail_start..]
+    )
+}
+
+fn floor(s: &str, i: usize) -> &str {
+    let mut i = i.min(s.len());
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    &s[..i]
+}
+
+fn ceil(s: &str, i: usize) -> usize {
+    let mut i = i.min(s.len());
+    while !s.is_char_boundary(i) {
+        i += 1;
+    }
+    i
+}

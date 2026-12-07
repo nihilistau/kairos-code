@@ -1,0 +1,17 @@
+# The same local llama-server, spoken to through its Anthropic-style /v1/messages endpoint.
+# Exercises the Anthropic backend without an Anthropic key.
+name = "qwen4-35b-local-anthropic"
+backend = "anthropic"
+base_url = "http://127.0.0.1:8080"
+model = "qwen4-35b"
+context = 131072
+
+[reasoning]
+thinking = false
+budget = 16000
+
+[sampler]
+temperature = 0.6
+top_p = 0.95
+top_k = 20
+max_tokens = 32000

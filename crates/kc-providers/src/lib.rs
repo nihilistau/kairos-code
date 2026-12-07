@@ -1,7 +1,132 @@
-//! Model backends: OpenAI-compatible (llama-server, LM Studio, OpenRouter), Anthropic Messages and the
-//! kairos-engine sp-daemon (M1). For now: reading llama-server's per-request stats.
+//! Model backends: OpenAI-compatible (llama-server, LM Studio, OpenRouter), Anthropic Messages and a
+//! stub for the kairos-engine sp-daemon. One streaming `chat` call with tools, cancellation, usage and
+//! timing; reasoning on/off with a budget, enforced client-side when the backend can't cap it.
 
+pub mod anthropic;
+pub mod openai;
+pub mod repair;
+pub mod spdaemon;
+pub mod sse;
+pub mod stream;
+pub mod types;
+
+pub use types::*;
+
+use kc_config::profile::{BackendKind, Dialect, Profile, ProfileError};
 use serde::Deserialize;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderError {
+    #[error("http: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("server returned {0}: {1}")]
+    Status(u16, String),
+    #[error("bad stream: {0}")]
+    Protocol(String),
+    #[error(transparent)]
+    Profile(#[from] ProfileError),
+    #[error("{0}")]
+    Unsupported(String),
+}
+
+pub enum Backend {
+    OpenAi(openai::OpenAiCompat),
+    Anthropic(anthropic::Anthropic),
+    SpDaemon(spdaemon::SpDaemon),
+}
+
+impl Backend {
+    /// Builds the backend a profile describes, reading its key if it names one.
+    pub fn from_profile(p: &Profile) -> Result<Self, ProviderError> {
+        let key = p.key.as_ref().map(|k| k.resolve()).transpose()?;
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .build()?;
+        Ok(match p.backend {
+            BackendKind::OpenaiCompat => Self::OpenAi(openai::OpenAiCompat {
+                http,
+                base_url: p.base_url.clone(),
+                model: p.model.clone(),
+                dialect: p.dialect(),
+                key,
+            }),
+            BackendKind::Anthropic => Self::Anthropic(anthropic::Anthropic {
+                http,
+                base_url: p.base_url.clone(),
+                model: p.model.clone(),
+                key,
+            }),
+            BackendKind::SpDaemon => Self::SpDaemon(spdaemon::SpDaemon {
+                base_url: p.base_url.clone(),
+            }),
+        })
+    }
+
+    /// Exact prompt tokens for `req` where the backend can count them without generating.
+    pub async fn count_prompt_tokens(
+        &self,
+        req: &ChatRequest,
+    ) -> Result<Option<u64>, ProviderError> {
+        match self {
+            Self::OpenAi(o) => o.count_prompt_tokens(req).await,
+            _ => Ok(None),
+        }
+    }
+
+    /// True when this backend takes a reasoning budget itself; otherwise `chat` enforces it.
+    pub fn caps_reasoning(&self) -> bool {
+        !matches!(self, Self::OpenAi(o) if o.dialect == Dialect::Generic)
+    }
+
+    /// Streams one completion. With thinking on, a budget, and a backend that can't cap reasoning, the
+    /// stream is cut at the budget and the model is re-asked with thinking off and its partial
+    /// reasoning as context; the result says so in `reasoning_capped`.
+    pub async fn chat(
+        &self,
+        req: &ChatRequest,
+        on_event: &mut (dyn FnMut(StreamEvent) + Send),
+        cancel: &CancellationToken,
+    ) -> Result<Completion, ProviderError> {
+        match self {
+            Self::OpenAi(o) => {
+                let cap = match req.reasoning {
+                    ReasoningControl {
+                        enabled: true,
+                        budget: Some(n),
+                    } if !self.caps_reasoning() => Some(n),
+                    _ => None,
+                };
+                let first = o.chat(req, on_event, cancel, cap).await?;
+                if !first.reasoning_capped {
+                    return Ok(first);
+                }
+                on_event(StreamEvent::ReasoningCapped);
+                let partial = first.message.reasoning.clone().unwrap_or_default();
+                let mut again = req.clone();
+                again.reasoning.enabled = false;
+                again.messages.push(Message::user(format!(
+                    "[Your reasoning hit its budget and was stopped. What you had so far:]
+{partial}
+
+                     Give your final answer now, without further deliberation."
+                )));
+                let mut second = o.chat(&again, on_event, cancel, None).await?;
+                second.message.reasoning = Some(partial);
+                let mut usage = first.usage;
+                usage.add(&second.usage);
+                second.usage = usage;
+                second.timing.ttft = first.timing.ttft;
+                second.timing.total += first.timing.total;
+                second.timing.chunks += first.timing.chunks;
+                second.reasoning_capped = true;
+                Ok(second)
+            }
+            Self::Anthropic(a) => a.chat(req, on_event, cancel).await,
+            Self::SpDaemon(s) => Err(s.unsupported()),
+        }
+    }
+}
 
 /// Prefill/decode stats llama-server attaches to every completion as `timings`.
 #[derive(Debug, Clone, Default, Deserialize)]

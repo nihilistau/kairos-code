@@ -1,0 +1,12 @@
+data: {"choices": [{"finish_reason": null, "index": 0, "delta": {"role": "assistant", "content": null}}], "model": "qwen4-35b", "object": "chat.completion.chunk"}
+
+data: {"choices": [{"finish_reason": null, "index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c0", "type": "function", "function": {"name": "readFile", "arguments": "{\"file_path\": \"src/main.rs\","}}]}}], "model": "qwen4-35b", "object": "chat.completion.chunk"}
+
+data: {"choices": [{"finish_reason": null, "index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c0", "type": "function", "function": {"name": null, "arguments": " \"Limit\": \"40\","}}]}}], "model": "qwen4-35b", "object": "chat.completion.chunk"}
+
+data: {"choices": [{"finish_reason": "tool_calls", "index": 0, "delta": {}}], "model": "qwen4-35b", "object": "chat.completion.chunk"}
+
+data: {"choices": [], "usage": {"completion_tokens": 20, "prompt_tokens": 172, "prompt_tokens_details": {"cached_tokens": 160}}, "timings": {"cache_n": 160, "prompt_n": 12, "prompt_ms": 80.0, "prompt_per_second": 150.0, "predicted_n": 20, "predicted_ms": 550.0, "predicted_per_second": 36.4}}
+
+data: [DONE]
+

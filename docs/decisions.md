@@ -23,12 +23,11 @@ Every crate that needs async (providers streaming, MCP, the HTTP server, shell t
 network- or process-bound, and reqwest, axum, rmcp and ratatui's async examples all assume tokio. One runtime,
 multi-threaded, started in `kc`. Nothing in the agent loop is CPU-heavy enough to want a different model.
 
-## 2026-12-07 — HTTP client: reqwest, TLS decided in M1
-reqwest 0.13 is the obvious client for JSON + SSE streaming. Its default TLS is rustls on aws-lc-rs, which
-needs cmake (and NASM on some setups) to build on Windows. M0 only talks to `http://127.0.0.1`, so the smoke
-test uses reqwest with default features off (no TLS). M1 needs HTTPS for OpenRouter and Anthropic: try the
-default features first and measure the clean-build cost on this machine and in CI; fall back to
-`rustls-no-provider` + the ring provider, or `native-tls` (SChannel) on Windows, if aws-lc-sys is a pain.
+## 2026-12-07 — HTTP client: reqwest with rustls (aws-lc-rs)
+reqwest 0.13 for JSON + SSE streaming. M0 built it without TLS to dodge aws-lc-sys, which needs cmake. In M1
+the default rustls + aws-lc-rs provider built cleanly here (cmake from pip is on PATH, no NASM needed, 48 s
+cold for the crate) and on both CI runners, so it stays. If a machine without cmake ever matters, switch to
+`rustls-no-provider` + ring.
 
 ## 2026-12-07 — TUI library: ratatui (with crossterm)
 The maintained choice, works in Windows Terminal and conhost through crossterm, and keeps rendering under our
@@ -45,3 +44,146 @@ read at runtime. CLI flags (`--profile`) select a profile; no layered global con
 All eight crates from the plan exist as empty libs under `crates/`, with the binary in `kc-cli` named `kc`.
 Shared version, edition (2024) and license come from `[workspace.package]`. Merge crates later if one stays
 trivially small.
+
+## 2026-12-07 — Providers: one enum over three backends, streaming through a callback
+`kc_providers::Backend` is an enum (`OpenAi`, `Anthropic`, `SpDaemon`) built from a profile, with one
+`chat(req, on_event, cancel)` that streams `StreamEvent`s to a callback and returns a `Completion` (message,
+finish reason, usage, client timing, llama-server's own `timings`, repairs). An enum rather than `dyn Trait`
+because there are three backends and native async fns aren't object-safe; a callback rather than a `Stream`
+because the TUI, `kc ask` and the agent loop all just want to print or forward deltas. Cancellation is a
+`tokio_util` `CancellationToken`; dropping the response closes the socket, and llama-server stops generating
+when its client goes.
+
+## 2026-12-07 — OpenAI-compatible dialects
+OpenAI-shaped servers differ in the parts this harness cares about, so a profile has a `dialect` (inferred
+from the URL when absent): `llama-server` sends `chat_template_kwargs.enable_thinking`,
+`thinking_budget_tokens`, `cache_prompt` and reads `timings`; `openrouter` sends `reasoning: {max_tokens |
+enabled}` and `usage: {include}` and reads cost; `generic` sends neither. Measured on b13024:
+`thinking_budget_tokens: 30` cut reasoning from 720 to 55 characters and the model still answered;
+`reasoning_budget` (the server flag's name) is ignored per request. Assistant reasoning goes back into history in
+the dialect's own field (`reasoning_content` / `reasoning`) so the template re-renders earlier turns unchanged.
+
+## 2026-12-07 — Reasoning budget: server-side where possible, client-side cap otherwise
+llama-server, OpenRouter and Anthropic all take a budget, so it's sent. For a `generic` server the client
+counts streamed reasoning (one chunk per token on llama.cpp-style servers, characters / 4 when chunks carry
+more) and, at the budget, drops the stream and re-asks with thinking off, the partial reasoning quoted in a
+user message. The result is flagged `reasoning_capped` and the footer says so. Caveat found live: OpenRouter
+without a `reasoning` field hides reasoning text entirely, so a client-side cap can't see it there. That's
+fine, because OpenRouter takes a server-side budget.
+
+## 2026-12-07 — Tool calls: native tools plus repair, never a failed turn
+Tools are sent natively. llama-server with `--jinja` already constrains tool calls with its lazy grammar,
+and OpenRouter / Anthropic return structured calls. Everything that comes back goes through
+`kc_providers::repair`:
+- lenient JSON (fences, text around the object, trailing commas, cut-off strings and brackets, single quotes,
+  Python literals, double-encoded strings);
+- tool-name matching (case, separators, edit distance 2 with no tie);
+- argument names (close spellings, a key containing exactly one missing property such as `file_path` to `path`,
+  or one unknown and one missing required key);
+- type coercion from the schema;
+- calls written into the text (`<tool_call>` JSON, Qwen's `<function=..><parameter=..>` XML, fenced JSON,
+  bare JSON).
+
+Each fix is a line in `Completion::repairs`, so `kc eval` can count them. A call to an unknown tool is dropped
+with a repair line, not an error.
+
+## 2026-12-07 — Anthropic backend tested through llama-server
+llama-server also serves `/v1/messages`, so `profiles/qwen4-35b-local-anthropic.toml` exercises the Anthropic
+backend without an Anthropic key, and its stream is a recorded fixture. For the official API the backend
+lifts system messages, merges consecutive tool results into one user turn, enforces the 1024-token thinking
+minimum, and drops temperature / top_p / top_k while thinking, as the API requires. There's no Anthropic
+profile yet because there's no key on this machine.
+
+## 2026-12-07 — sp-daemon: stub only, its API is not OpenAI-shaped
+kairos-engine's daemon (kairos-code-engine `tools/sp_daemon/src/routes.rs`) serves `POST /v1/chat` and
+`/v1/chat/stream` (SSE `data:` frames, `[DONE]`, and named `kairos` / `recall` / `cancelled` events), plus
+`/v1/abort/:id`, `/v1/tokenize`, `/v1/embed`, `/v1/metrics` and `/v1/events`. Requests take `messages` or
+`prompt` / `prompt_tokens`, `max_tokens`, `stop`, `tool_names` (engine-enforced tool grammar) and `sampling`,
+plus engine-only knobs (`eot_bias`, `raw_logits`, `byteexact`, `attn_spans`, `replay`). There is no
+`/v1/chat/completions`. The `SpDaemon` backend returns "unsupported" until the engine runs Qwen4 (E1/E2). E2
+will either add an OpenAI + Anthropic surface to the daemon (its plan says so) or this backend will map onto
+`/v1/chat/stream`. Decide then, by whichever keeps the engine's extra knobs reachable.
+
+## 2026-12-07 — New crate kc-config; kc-core holds the loop
+The agent loop needs the providers and the tools, and the providers need profiles. Profiles therefore moved
+out of `kc-core` into a dependency-free `kc-config`, which also holds the settings files. The graph is now
+`kc-config <- kc-providers, kc-tools <- kc-core <- kc-cli`. `kc-tools` doesn't depend on the providers: a
+tool gives its name, description and JSON schema, and `kc-core` turns those into `ToolDef`s.
+
+## 2026-12-07 — Tools are synchronous and return text
+Tools run on a blocking thread (`spawn_blocking`) and return `Result<String, String>`. A failure is text
+for the model, not a crash; the loop counts it as a tool error. Limits:
+- `read`: 2000 lines, 2000 characters per line.
+- `grep` / `glob`: 200 results. Both respect `.gitignore` and skip hidden folders.
+- `shell`: output keeps the head and tail up to 30k characters.
+
+`edit` needs a unique match unless `replace_all` is set. It matches LF text against CRLF files, since models
+write `\n` while Windows files often have `\r\n`. `shell` runs `pwsh` (falling back to `powershell`) on
+Windows and `bash` elsewhere, with a timeout (default 120 s, max 30 min). On timeout it kills the whole tree:
+`taskkill /T /F` on Windows, a process group on Unix. Tested with a child that spawns a grandchild.
+
+## 2026-12-07 — Permissions modelled on Claude Code
+Rules are `Tool` or `Tool(pattern)` and come from four layers:
+- `~/.kairos-code/settings.toml` (user)
+- `.kc/settings.toml` (project)
+- `.kc/settings.local.toml` (local)
+- `--allow/--ask/--deny/--mode` (flags)
+
+The mode comes from the highest layer that sets one. Rules are pooled, and deny beats ask beats allow,
+whatever the layer. That way a project can't override a user's deny, and a flag can't silently override a
+project's deny.
+
+Rule names: `Read` covers read/glob/grep, `Edit` covers write/edit, plus `Shell` and `Todo`. Path patterns
+are globs relative to the project root (or absolute, or `~/`). Command patterns are exact, or `prefix:*`
+matching whole words.
+
+Compound commands are split on `&&`, `||`, `;`, `|` and newlines outside quotes. Every part needs its own
+allow, and any part can trigger a deny. So `Shell(cargo test:*)` doesn't allow `cargo test && rm -rf ~`.
+
+Modes:
+- `default`: reads inside the project are allowed; everything else asks.
+- `accept-edits`: also allows edits inside the project.
+- `plan`: denies writes and commands even when a rule allows them.
+- `bypass`: allows everything, but only takes effect with `--yolo`.
+
+Headless runs turn "ask" into a refusal. The refusal message tells the model which rule would allow it.
+Every decision is written to the JSONL log.
+
+## 2026-12-07 — Agent loop
+Append-only history: the loop only pushes messages. A test checks that every request's messages start
+with the previous request's messages, byte for byte. After each request the loop expects
+`cached >= 90%` of the previous prompt and warns otherwise. It only does this where llama-server's
+`timings` make the count exact, because cloud providers cache in blocks and report partial hits on a
+correct prefix (seen live on OpenRouter/DeepSeek).
+
+The loop stops when:
+- the model answers without calling a tool (an answer cut off by `length` gets a "Continue.");
+- it reaches `--max-turns`;
+- it reaches `--max-total-tokens`;
+- the next request wouldn't fit the profile's context (compaction is M3);
+- Ctrl-C.
+
+The system prompt has no timestamps or per-run noise except the project path. Measured on llama-server
+(`/apply-template` + `/tokenize`), the whole fixed prefix with all 7 tool schemas is **1050 tokens**, against
+the 4k target.
+
+## 2026-12-07 — kc eval
+`kc eval` copies `SPEC.md` into `eval/runs/<time>-<profile>-<arm>`. It runs either the `single` prompt or
+the four `staged` prompts in one session; both are copied verbatim from test-project's `run-claude.ps1` so
+scores compare with the Claude Code baselines. It then runs `scoring/test_hidden.py` the way `score.py`
+does (copied to a temp folder, `PYTHONPATH` = run folder, 10-minute limit, process tree killed after).
+Results go in `eval/results.csv`, which is tracked. Run folders are ignored.
+
+Permissions match the baseline's `--dangerously-skip-permissions` inside the run folder: accept-edits plus
+any shell command. Reading or editing the benchmark folder is denied, and shell commands that mention
+`test_hidden` are counted as peeking. The row records passed/total, wall time, tokens (prompt, cached,
+completion, reasoning), llama-server prefill and decode seconds, tool calls and errors, refusals, repairs,
+cache warnings, cost and the stop reason of each step.
+
+## Context limit: give output the room that's left
+The first local eval stopped at a 99k prompt in a 128k window, because the loop kept a full `max_tokens` (32k)
+free before every request. Most turns produce a few hundred tokens, so that reserve threw away a quarter of the
+window. Now the loop estimates the next prompt from the last request's usage (exact) plus what was appended
+since (3 characters a token, high for code), stops below 4096 free tokens, and lowers `max_tokens` to the room
+left. A long write near the end can still be cut short, but that is a finish=length the model can see and
+recover from, which beats stopping the step.
