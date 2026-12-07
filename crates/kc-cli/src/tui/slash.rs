@@ -2,7 +2,7 @@
 
 use super::{App, Job, find_session, mode_name, sessions_dir};
 use kc_config::settings::{self, List, Mode, Rule, Source};
-use kc_providers::ReasoningControl;
+use kc_providers::{Message, ReasoningControl, Role};
 
 pub const HELP: &str = "\
 /help                   this list
@@ -20,6 +20,7 @@ pub const HELP: &str = "\
 /resume N|ID            switch to a saved session
 /clear                  start a new session
 /expand                 show tool output and diffs in full (also ctrl+o)
+/export [FILE]          write conversation as Markdown
 /quit                   leave (also ctrl+c on an empty line)
 Keys: enter send · alt+enter or ctrl+j newline · esc interrupt · pgup/pgdn scroll · up/down history.
 Typing while the agent works queues the message; it goes in before the next request.";
@@ -28,7 +29,15 @@ Typing while the agent works queues the message; it goes in before the next requ
 fn needs_idle(cmd: &str) -> bool {
     !matches!(
         cmd,
-        "/help" | "/?" | "/expand" | "/quit" | "/exit" | "/permissions" | "/sessions" | "/status"
+        "/help"
+            | "/?"
+            | "/expand"
+            | "/quit"
+            | "/exit"
+            | "/permissions"
+            | "/sessions"
+            | "/status"
+            | "/export"
     )
 }
 
@@ -71,6 +80,7 @@ pub fn run(app: &mut App, line: &str) {
         "/think" => think(app, rest),
         "/compact" => app.start(Job::Compact),
         "/status" => status(app),
+        "/export" => export(app, rest),
         "/sessions" => {
             let Some(dir) = sessions_dir(&app.root) else {
                 return;
@@ -294,9 +304,89 @@ fn status(app: &mut App) {
     ));
 }
 
+fn export(app: &mut App, rest: &str) {
+    let Some(a) = &app.agent else {
+        app.warn("the agent is busy; try again when it's free");
+        return;
+    };
+    let path = if rest.is_empty() {
+        app.root.join(format!("kc-session-{}.md", app.session_id))
+    } else {
+        let p = std::path::Path::new(rest);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            app.root.join(p)
+        }
+    };
+    let md = export_markdown(&a.messages);
+    match std::fs::write(&path, md) {
+        Ok(()) => app.info(format!("exported to {}", path.display())),
+        Err(e) => app.error(format!("export failed: {e}")),
+    }
+}
+
+/// Build Markdown from conversation messages.
+///
+/// - `Role::User` → quoted block (`> `)
+/// - `Role::Assistant` → content as-is, then each tool call as a bold line with
+///   its summary and the first 20 lines of its result in a fenced code block.
+/// - `Role::System` and `Role::Tool` (handled inline with tool calls) are skipped.
+fn export_markdown(messages: &[Message]) -> String {
+    let mut out = String::new();
+    for msg in messages {
+        match msg.role {
+            Role::System => {}
+            Role::User => {
+                for line in msg.content.lines() {
+                    out.push_str("> ");
+                    out.push_str(line);
+                    out.push('\n');
+                }
+                out.push('\n');
+            }
+            Role::Assistant => {
+                if !msg.content.is_empty() {
+                    out.push_str(&msg.content);
+                    out.push('\n');
+                }
+                for call in &msg.tool_calls {
+                    let summary = kc_core::agent::summarize(&call.name, &call.arguments);
+                    out.push_str(&format!("**{}**({})\n", call.name, summary));
+                    // Find the matching tool result
+                    let result = messages.iter().find_map(|m| {
+                        if m.role == Role::Tool && m.tool_call_id.as_deref() == Some(&call.id) {
+                            Some(&m.content)
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(result) = result {
+                        let lines: Vec<&str> = result.lines().take(20).collect();
+                        out.push_str("```\n");
+                        for l in &lines {
+                            out.push_str(l);
+                            out.push('\n');
+                        }
+                        out.push_str("```\n");
+                    }
+                    out.push('\n');
+                }
+            }
+            Role::Tool => {
+                // Standalone tool messages not attached to an assistant turn — skip them
+                // (they are consumed inline above).
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kc_providers::{Message, Role, ToolCall};
+    use serde_json::json;
 
     #[test]
     fn rule_and_where() {
@@ -309,5 +399,107 @@ mod tests {
             ("Shell(cargo test:*)", Some("local"))
         );
         assert!(source_of(Some("nowhere")).is_err());
+    }
+
+    #[test]
+    fn export_markdown_basic() {
+        let messages = vec![
+            Message {
+                role: Role::System,
+                content: "You are a helpful assistant.".into(),
+                reasoning: None,
+                tool_calls: vec![],
+                tool_call_id: None,
+            },
+            Message {
+                role: Role::User,
+                content: "Hello, what is 2+2?".into(),
+                reasoning: None,
+                tool_calls: vec![],
+                tool_call_id: None,
+            },
+            Message {
+                role: Role::Assistant,
+                content: "Let me calculate.".into(),
+                reasoning: None,
+                tool_calls: vec![ToolCall {
+                    id: "call_1".into(),
+                    name: "shell".into(),
+                    arguments: json!({"command": "echo $((2+2))"}),
+                }],
+                tool_call_id: None,
+            },
+            Message {
+                role: Role::Tool,
+                content: "4\n".into(),
+                reasoning: None,
+                tool_calls: vec![],
+                tool_call_id: Some("call_1".into()),
+            },
+            Message {
+                role: Role::Assistant,
+                content: "The answer is 4.".into(),
+                reasoning: None,
+                tool_calls: vec![],
+                tool_call_id: None,
+            },
+        ];
+        let md = export_markdown(&messages);
+        // System message is skipped
+        assert!(md.contains("> Hello, what is 2+2?"));
+        // Assistant text
+        assert!(md.contains("Let me calculate."));
+        // Tool call line
+        assert!(md.contains("**shell**(echo $((2+2)))"));
+        // Fenced block with result
+        assert!(md.contains("```\n4\n```"));
+        // Final assistant
+        assert!(md.contains("The answer is 4."));
+    }
+
+    #[test]
+    fn export_markdown_multiline_user() {
+        let messages = vec![Message {
+            role: Role::User,
+            content: "line one\nline two".into(),
+            reasoning: None,
+            tool_calls: vec![],
+            tool_call_id: None,
+        }];
+        let md = export_markdown(&messages);
+        assert_eq!(md, "> line one\n> line two\n\n");
+    }
+
+    #[test]
+    fn export_markdown_tool_result_truncated_to_20_lines() {
+        let long_result: String = (1..=30)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let messages = vec![
+            Message {
+                role: Role::Assistant,
+                content: String::new(),
+                reasoning: None,
+                tool_calls: vec![ToolCall {
+                    id: "c1".into(),
+                    name: "read".into(),
+                    arguments: json!({"path": "foo.rs"}),
+                }],
+                tool_call_id: None,
+            },
+            Message {
+                role: Role::Tool,
+                content: long_result,
+                reasoning: None,
+                tool_calls: vec![],
+                tool_call_id: Some("c1".into()),
+            },
+        ];
+        let md = export_markdown(&messages);
+        // Should contain lines 1-20 but not 21-30
+        assert!(md.contains("line 1"));
+        assert!(md.contains("line 20"));
+        assert!(!md.contains("line 21"));
     }
 }

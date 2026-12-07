@@ -1179,3 +1179,98 @@ pub fn summarize(name: &str, args: &Value) -> String {
     let one = one.lines().next().unwrap_or("").to_owned();
     kc_tools::clip(one.trim(), 160)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn summarize_read_write_edit() {
+        let args = json!({"path": "src/main.rs"});
+        assert_eq!(summarize("read", &args), "src/main.rs");
+        assert_eq!(summarize("write", &args), "src/main.rs");
+        assert_eq!(summarize("edit", &args), "src/main.rs");
+    }
+
+    #[test]
+    fn summarize_glob() {
+        let args = json!({"pattern": "**/*.rs"});
+        assert_eq!(summarize("glob", &args), "**/*.rs");
+    }
+
+    #[test]
+    fn summarize_grep() {
+        let args = json!({"pattern": "fn main", "path": "src/"});
+        assert_eq!(summarize("grep", &args), "fn main src/");
+    }
+
+    #[test]
+    fn summarize_shell() {
+        let args = json!({"command": "cargo test --quiet"});
+        assert_eq!(summarize("shell", &args), "cargo test --quiet");
+    }
+
+    #[test]
+    fn summarize_todo() {
+        let args = json!({"todos": [
+            {"content": "first", "status": "pending"},
+            {"content": "second", "status": "completed"}
+        ]});
+        assert_eq!(summarize("todo", &args), "2 items");
+    }
+
+    #[test]
+    fn summarize_todo_empty() {
+        let args = json!({"todos": []});
+        assert_eq!(summarize("todo", &args), "0 items");
+    }
+
+    #[test]
+    fn summarize_unknown_tool() {
+        let args = json!({"url": "http://example.com"});
+        // Falls through to args.to_string()
+        let result = summarize("fetch", &args);
+        assert!(result.contains("example.com"));
+    }
+
+    #[test]
+    fn summarize_multiline_keeps_first_line_only() {
+        let args = json!({"command": "cargo test\nthen this second line\nand a third"});
+        assert_eq!(summarize("shell", &args), "cargo test");
+    }
+
+    #[test]
+    fn summarize_long_input_clipped() {
+        let long_path = "a".repeat(200);
+        let args = json!({"path": long_path});
+        let result = summarize("read", &args);
+        // clip(s, 160) keeps head + tail with a cut marker
+        assert!(result.len() <= 200); // clip output is at most ~160 + marker text
+        assert!(result.contains("[") && result.contains("characters cut"));
+    }
+
+    #[test]
+    fn system_prompt_without_instructions() {
+        let ctx = Ctx::new("/tmp/project");
+        let prompt = system_prompt(&ctx, None);
+        assert!(prompt.contains("Kairos Code"));
+        assert!(prompt.contains("/tmp/project"));
+        assert!(prompt.contains("todo list"));
+        assert!(!prompt.contains("Project instructions"));
+    }
+
+    #[test]
+    fn system_prompt_with_instructions() {
+        let ctx = Ctx::new("/home/user/proj");
+        let inst = Instructions {
+            file: "KAIROS.md".into(),
+            text: "Use tabs for indentation.".into(),
+        };
+        let prompt = system_prompt(&ctx, Some(&inst));
+        assert!(prompt.contains("Kairos Code"));
+        assert!(prompt.contains("/home/user/proj"));
+        assert!(prompt.contains("Project instructions (from KAIROS.md)"));
+        assert!(prompt.contains("Use tabs for indentation."));
+    }
+}

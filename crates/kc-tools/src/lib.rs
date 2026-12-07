@@ -1,8 +1,9 @@
-//! The agent's tools: read, write, edit, glob, grep, shell and a todo list.
+//! The agent's tools: read, write, edit, glob, grep, shell, fetch and a todo list.
 //!
 //! Tools are synchronous (the agent loop runs them on a blocking thread) and return text for the model.
 //! Errors are text too: a failed tool call is information for the model, not a crash.
 
+mod fetch;
 mod fs;
 mod search;
 mod shell;
@@ -24,6 +25,8 @@ pub enum Access {
     Write,
     /// Runs a command (subject: the command line).
     Exec,
+    /// Fetches a URL (subject: the URL's host).
+    Fetch,
     /// Touches only the agent's own state.
     Internal,
 }
@@ -75,7 +78,7 @@ pub trait Tool: Send + Sync {
     /// JSON schema of the arguments.
     fn schema(&self) -> Value;
     fn access(&self) -> Access;
-    /// The path or command the permission policy checks, if any.
+    /// The path, command or host the permission policy checks, if any.
     fn subject(&self, args: &Value) -> Option<String> {
         match self.access() {
             Access::Read | Access::Write => {
@@ -85,6 +88,10 @@ pub trait Tool: Send + Sync {
                 .get("command")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            Access::Fetch => {
+                let url = args.get("url").and_then(Value::as_str)?;
+                fetch::url_host(url)
+            }
             Access::Internal => None,
         }
     }
@@ -100,6 +107,7 @@ pub fn builtin() -> Vec<Box<dyn Tool>> {
         Box::new(search::Glob),
         Box::new(search::Grep),
         Box::new(shell::Shell),
+        Box::new(fetch::Fetch),
         Box::new(todo::Todo),
     ]
 }
