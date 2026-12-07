@@ -226,3 +226,89 @@ async fn parking_turns_off_when_the_server_cannot_save() {
     assert!(m.acquire("A", &backend).await.cold);
     assert_eq!(m.stats().await.failures, 1);
 }
+
+#[tokio::test]
+async fn a_worker_out_of_turns_hands_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proj");
+    std::fs::create_dir_all(&root).unwrap();
+    let (url, seen) = serve(vec![
+        // orchestrator
+        tool_call(
+            "delegate",
+            json!({"task": "Count the files.", "max_turns": 1}),
+            900,
+            0,
+        ),
+        // worker: its one turn
+        tool_call("glob", json!({"pattern": "*"}), 800, 0),
+        // worker: the handover
+        answer(
+            "Handover: listed the folder, it is empty; nothing left.",
+            850,
+            800,
+        ),
+        // orchestrator, after the report
+        answer("Done.", 1200, 900),
+    ])
+    .await;
+    let policy = Policy {
+        settings: Settings::default(),
+        root: root.clone(),
+        bypass_allowed: false,
+    };
+    let p = profile(&url);
+    let team = Team::new(TeamConfig {
+        root: root.clone(),
+        roles: [(
+            "worker".to_owned(),
+            RoleSpec {
+                profile: p.clone(),
+                max_turns: 10,
+                max_total_tokens: None,
+                wall: None,
+            },
+        )]
+        .into(),
+        policy: policy.clone(),
+        dir: dir.path().join("team"),
+        spend: Arc::new(Spend::default()),
+        slots: Arc::new(SlotRegistry::new("test", false)),
+        approver: None,
+        instructions: None,
+        events: None,
+        compact_at: 0.0,
+    })
+    .unwrap();
+    let mut cfg = Config::from_profile(&p);
+    cfg.compact_at = 0.0;
+    let mut orch = Agent::new(
+        Backend::from_profile(&p).unwrap(),
+        kc_tools::Ctx::new(&root),
+        policy,
+        cfg,
+        RunLog::none(),
+    );
+    for t in team.tools() {
+        orch.add_async_tool(t);
+    }
+    let stop = orch
+        .run("Count files.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::Done);
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 4);
+    let last = seen[2]["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(last["content"], kc_core::team::HANDOVER_PROMPT);
+    let report = &tool_results(&seen[3])[0];
+    assert!(
+        report.contains("turn budget used up") && report.contains("Handover: listed"),
+        "{report}"
+    );
+}

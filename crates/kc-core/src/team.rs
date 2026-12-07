@@ -59,11 +59,16 @@ pub struct TeamConfig {
 
 pub const ORCHESTRATOR_NOTE: &str = "You are the orchestrator of a small team. Break the task into pieces and \
 write them to .kc/plan.md: one line per task with its owner and an acceptance check. Give each piece to a worker \
-with `delegate`: a self-contained brief (the worker sees nothing of this conversation), the files in scope and a \
-turn budget. Workers share this project folder and run one at a time on the local model. Answer their questions \
+with `delegate`: a self-contained brief (the worker sees nothing of this conversation) and the files in scope. \
+Leave max_turns out unless the piece is small: a worker that runs out stops mid-task. Workers share this project folder and run one at a time on the local model. Answer their questions \
 with `reply`. Check each result yourself or delegate a check to a `reviewer` against the acceptance check, send \
 work back with notes if it fails, and tick the task in .kc/plan.md when it passes. Do small edits yourself when \
 delegating would cost more. Finish with a short summary.";
+
+/// Sent to a subagent that ran out of turns, tokens or context, for its last word.
+pub const HANDOVER_PROMPT: &str = "You are out of budget and must stop now; do not call tools. Write your report \
+for the orchestrator: what you finished (files), what you checked and what it showed, what is unfinished or \
+failing and what you were about to do next.";
 
 fn subagent_note(role: &str) -> String {
     let what = if role == "reviewer" {
@@ -253,6 +258,13 @@ impl Team {
                 }
             };
             let res = agent.run(&brief, &mut on, &cancel).await;
+            // Out of budget mid-task, the last thing said is usually "let me check…": ask for a handover so the
+            // orchestrator gets the state of the work instead of redoing it. The answer becomes the report.
+            if let Ok(StopReason::MaxTurns | StopReason::TokenBudget | StopReason::ContextFull) =
+                res
+            {
+                agent.wrap_up(HANDOVER_PROMPT, &mut on, &cancel).await;
+            }
             let (text, stop) = match res {
                 Ok(stop) => {
                     let text = agent
@@ -401,7 +413,7 @@ impl AsyncTool for OrchTool {
                     "role": {"type": "string", "enum": ["worker", "reviewer"]},
                     "task": {"type": "string", "description": "The brief: goal, context, acceptance check"},
                     "files": {"type": "array", "items": {"type": "string"}},
-                    "max_turns": {"type": "integer"},
+                    "max_turns": {"type": "integer", "description": "Lower the default turn budget (rarely needed)"},
                     "background": {"type": "boolean"}
                 }, "required": ["task"]}),
             ),
@@ -415,7 +427,8 @@ impl AsyncTool for OrchTool {
                        "required": ["id", "text"]}),
             ),
             "tell" => (
-                "Send a running subagent more context or a change of direction; it reads it before its next                  step. Returns at once.",
+                "Send a running subagent more context or a change of direction; it reads it before its next step. \
+                 Returns at once.",
                 json!({"type": "object", "properties": {"id": {"type": "string"}, "text": {"type": "string"}},
                        "required": ["id", "text"]}),
             ),

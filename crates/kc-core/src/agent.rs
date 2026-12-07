@@ -688,6 +688,37 @@ impl Agent {
         })
     }
 
+    /// One more request after a run stopped on a budget, asking for a handover in `prompt`; the history is the
+    /// cached prefix, so it costs only the answer. Both turns go into the history. None if there is no room
+    /// or nothing came back.
+    pub async fn wrap_up(
+        &mut self,
+        prompt: &str,
+        on: &mut (dyn FnMut(Event) + Send),
+        cancel: &CancellationToken,
+    ) -> Option<String> {
+        let before = self.next_prompt_estimate();
+        let room = u64::from(self.cfg.context).saturating_sub(before + 300);
+        if room < 512 || cancel.is_cancelled() {
+            return None;
+        }
+        let mut req = self.request();
+        req.reasoning = ReasoningControl::default();
+        req.messages.push(Message::user(prompt));
+        req.max_tokens = Some(SUMMARY_MAX.min(u32::try_from(room).unwrap_or(u32::MAX)));
+        let slot = self.take_slot().await;
+        let c = self.backend.chat(&req, &mut |_| {}, cancel).await.ok()?;
+        drop(slot);
+        self.account(0, &c, on);
+        let text = c.message.content.trim().to_owned();
+        if text.is_empty() {
+            return None;
+        }
+        self.push(Message::user(prompt));
+        self.push(Message::new(Role::Assistant, text.clone()));
+        Some(text)
+    }
+
     /// Replaces history with a summary written by the model, keeping the system prompt, the current task
     /// verbatim and a short tail of recent turns. Costs one request whose prompt is the cached history,
     /// then a re-prefill of the new, much shorter prefix.
