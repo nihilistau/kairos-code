@@ -161,7 +161,17 @@
     step (`repeats` in the stop line).
   - PowerShell 7 wraps `Select-String` matches in escape codes even into a pipe; shell output is now stripped
     of them and `NO_COLOR` is set.
-  Run 3 with all of these pending.
+- Run 3 (all fixes): **all three tasks done**, 202 requests, 5132 s (85 min), one compaction (99k -> 5k, 74 s),
+  0 repeats, 8 refusals (none for test commands), 96-97% of prompt tokens cached, decode 16-20 tok/s.
+
+  | Task | Requests | Wall | Result |
+  |---|---|---|---|
+  | fetch tool + `Fetch(domain)` rules | 44 | 1185 s | done; review found 2 bugs offline tests couldn't (requested the host, no TLS) |
+  | TUI `/export` | 70 | 1781 s | done, with tests |
+  | `summarize` / `system_prompt` tests | 88 | 2166 s | done, 11 tests |
+
+  fmt, clippy and all 88 tests passed on its tree without help. PR 5 has its work unedited plus a review commit.
+  This meets M3's "a long session on a real repo"; done headless with `kc run`, not by hand in the TUI.
 
 ## 2026-12-07 — M4 orchestration, cloud-only arm
 - `kc eval --arm team -P openrouter-glm-5.3 --worker openrouter-qwen4-35b-a3b --max-spend 3`: **75/75, 1613 s,
