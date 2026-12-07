@@ -113,11 +113,17 @@ impl Backend {
     ) -> Result<Completion, ProviderError> {
         match self {
             Self::OpenAi(o) => {
+                // Backends that cap reasoning themselves don't always keep to it (OpenRouter's Qwen4 ran a
+                // 16k budget to 29k and then answered nothing), so they get a backstop at half as much again.
                 let cap = match req.reasoning {
                     ReasoningControl {
                         enabled: true,
                         budget: Some(n),
-                    } if !self.caps_reasoning() => Some(n),
+                    } if self.caps_reasoning() => Some(n.saturating_add(n / 2)),
+                    ReasoningControl {
+                        enabled: true,
+                        budget: Some(n),
+                    } => Some(n),
                     _ => None,
                 };
                 let first = o.chat(req, on_event, cancel, cap).await?;
@@ -129,9 +135,7 @@ impl Backend {
                 let mut again = req.clone();
                 again.reasoning.enabled = false;
                 again.messages.push(Message::user(format!(
-                    "[Your reasoning hit its budget and was stopped. What you had so far:]
-{partial}
-
+                    "[Your reasoning hit its budget and was stopped. What you had so far:]\n{partial}\n\n\
                      Give your final answer now, without further deliberation."
                 )));
                 let mut second = o.chat(&again, on_event, cancel, None).await?;
