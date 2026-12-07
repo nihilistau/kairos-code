@@ -19,6 +19,7 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
   `--token` (or `KC_SERVE_TOKEN`) for bearer auth, required off loopback.
 - Tasks can ask the user (`ask_user`), and permission prompts become questions a client answers.
 - Kairos: a `kairos-code` MCP entry (disabled until enabled) that points at `kc serve`.
+- Fix: on Linux, closing an MCP client no longer hangs waiting for its server.
 
 ## 0.0.5 — 2026-12-08 — M4 orchestration
 - Teams: `--worker PROFILE` (and `--reviewer`) makes the main agent an orchestrator with `delegate`, `wait`,

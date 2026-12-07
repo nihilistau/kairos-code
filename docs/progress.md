@@ -253,4 +253,8 @@
 - Not done: the companion itself driving it from a Kairos chat. That needs the companion stack up (its model
   holds the GPU, so `kc serve` should use a cloud profile), the entry set to `"enabled": true`, and
   `SP_MCP_TOOLS=1`. The bridge path it would use is the one tested above.
+- CI's Ubuntu job hung in `cargo test` for 50 minutes: MCP servers weren't started in a process group of
+  their own, so `kill_tree` (which kills the group on Unix) missed them and dropping a client waited forever.
+  Fixed (own group, plus a direct kill); the suite passes on Linux under WSL (117 tests). CI jobs now time
+  out after 30 minutes.
 - Next: M5 PR and v0.0.6, then M6.
