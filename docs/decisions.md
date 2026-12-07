@@ -160,7 +160,7 @@ The loop stops when:
 - the model answers without calling a tool (an answer cut off by `length` gets a "Continue.");
 - it reaches `--max-turns`;
 - it reaches `--max-total-tokens`;
-- the next request wouldn't fit the profile's context (compaction is M3);
+- the next request wouldn't fit the profile's context, after compacting if that's on (M3);
 - Ctrl-C.
 
 The system prompt has no timestamps or per-run noise except the project path. Measured on llama-server
@@ -187,3 +187,80 @@ window. Now the loop estimates the next prompt from the last request's usage (ex
 since (3 characters a token, high for code), stops below 4096 free tokens, and lowers `max_tokens` to the room
 left. A long write near the end can still be cut short, but that is a finish=length the model can see and
 recover from, which beats stopping the step.
+
+## 2026-12-07 — Sessions: JSONL in the user folder, replayed verbatim
+A session is `~/.kairos-code/sessions/<project-slug>/<id>.jsonl`: a header line, then one line per message as it is
+appended, plus `compact` lines (which replace everything before them), `mode` changes and per-run totals. It lives
+outside the project so it never shows in `git status`, and the slug keeps projects apart. Resume replays the lines
+and keeps the saved system prompt as it was, so the prefix is byte-identical to what the server last saw and can
+still hit its KV cache. Every `kc` TUI session and every `kc run` (unless `--no-session`) writes one; `kc eval`
+doesn't, since its runs are throwaway folders. A line cut short by a crash is skipped on load.
+
+## 2026-12-07 — Compaction: the model summarises in place, keeping the tools in the request
+When the next prompt would pass `compact_at` of the context (or leave less than 8k tokens), the loop sends the
+history as it is plus one instruction asking for a summary, with the same tool list, so the request reuses the whole
+cached prefix and only the instruction is prefilled. Dropping the tools would change the rendered prefix and cost a
+full re-prefill. The new history is the old system prompt, one user message (the summary, the current request
+verbatim, the todo list) and a tail of up to ~8k tokens of recent turns that starts on an assistant turn, so every
+tool result keeps its call. Then only that short prefix is prefilled. `/compact` does the same by hand. It is the
+one place history is rewritten; the session file records it as a `compact` line.
+
+## 2026-12-07 — Permission prompts go through a channel; "always" writes the project file
+The agent sends an `Approval` (tool, summary, reason, suggested rule, a oneshot for the answer) on an mpsc channel
+when the policy says ask, and waits. With no channel (headless) it refuses as before. The TUI shows it in the input
+box title: `y` once, `a` always, `n` no, or type a reason and press enter to deny with that reason, which the model
+sees. "Always" adds the suggested rule in memory and to `.kc/settings.toml` (the milestone asks for project
+settings); `/allow`, `/ask`, `/deny RULE [project|local|user]` and `/unrule` edit the files with `toml_edit` so
+comments and layout survive.
+
+## 2026-12-07 — Steering: queued user turns, appended between requests
+Text typed while the agent works goes into a queue the loop drains before each request, as plain user messages.
+That keeps the context append-only (nothing is inserted into an earlier turn) and needs no cancellation. If the
+model finishes while something is queued, the loop carries on instead of stopping. Esc cancels the current request
+or tool wait; a cancelled assistant turn keeps its text but drops tool calls that never ran, so history never has a
+call without a result. Queued text the run never took goes back to the input box.
+
+## 2026-12-07 — Plan mode thinks, execution turns don't
+`Config::plan_reasoning` is used while the mode is `plan`: thinking on with the profile's budget (8000 if it has
+none), unless `--no-think`. Other turns use the profile's setting (off for the local model, where unbounded thinking
+scored 0/75). `/plan [task]` switches to plan mode and asks for a numbered plan; when the run ends, `y` approves it,
+switches back to the previous mode (accept-edits if that was plan too) and asks for the implementation; typed text
+is feedback and keeps planning. The mode isn't in the system prompt, so switching doesn't touch the cached prefix.
+
+## 2026-12-07 — Project instructions: KAIROS.md, then CLAUDE.md, then AGENTS.md
+The first non-empty one in the project root is added to the system prompt, clipped to 12k characters (about 4k
+tokens) so a large file can't silently double the fixed prefix. It is read once per session: changing it mid-session
+would rewrite the prefix.
+
+## 2026-12-07 — TUI: one task owns the agent; everything else is a channel
+The agent moves into a tokio task for each job (run, compact, warm) and comes back in the `Done` message, so there's
+no lock around it and the UI can't touch it mid-turn; commands that change it wait until it is free. Key presses come
+from a thread reading crossterm events; a key with more input already waiting is treated as part of a paste, so a
+pasted newline doesn't submit (Windows consoles deliver pastes as keystrokes). The transcript is wrapped by hand so
+scrolling counts real lines. On start the TUI sends a one-token request with the system prompt and tools, which
+loads the prefix into the KV cache and warms the expert cache before the user's first message.
+
+## 2026-12-07 — Compaction threshold: 0.75, picked from what it costs
+Measured on the local server (three `kc run`s of the same stats.py task with `--compact-at 0.035` to force it):
+a compaction costs 35–65 s. Most of that is decoding the summary (750–920 tokens at ~22 tok/s, 35–42 s); the rest
+is prefilling the turns since the last request and, on the next turn, re-prefilling the new prefix (system prompt
+cached, ~1.5–3k new tokens, 10–25 s). Against that, a long history is cheap to keep: with append-only context
+98–99% of each prompt is cached, so a turn at 100k tokens prefills only its new messages. What length does cost is
+decode speed (~36 tok/s short, ~19–23 tok/s past 30k, per model-notes and the M2 eval), worth ~10 s on a typical
+600-token turn, so a compaction pays back only after a dozen or so turns, and every compaction loses detail.
+Compacting late is the better trade: 0.75 of the window (98k of 128k) leaves room for the summary request and a
+few long outputs. `--compact-at` overrides it per run.
+
+Two failure modes the forced runs found, both fixed and tested:
+- The kept tail was sized in absolute characters, larger than a small threshold, and ignored tool-call arguments,
+  so a compaction could leave history over the threshold and fire again every turn. The tail is now at most a
+  quarter of the threshold, counted with arguments, and if a compaction leaves history above 80% of the threshold,
+  automatic compaction turns off for the session (ContextFull still stops the run safely).
+- Dropping the latest turn's tool results made the model repeat the same read, which refilled the context and
+  compacted again, forever. The latest assistant turn and its results are now always kept.
+
+## 2026-12-07 — Versioning: 0.0.x per milestone, 0.1.0 as the first public cut
+Each milestone's PR merging to `main` is a release: the workspace version goes to `0.0.<milestone + 1>`, the merge
+commit is tagged `v0.0.x`, and `CHANGELOG.md` gets an entry. `0.1.0` comes at the end of the plan (M8), when the
+READMEs are written and the repos are presented. After that: minor for new capabilities, patch for fixes. Path
+dependencies between the workspace crates carry no version requirement, so a bump touches one line.

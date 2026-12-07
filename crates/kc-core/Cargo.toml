@@ -7,12 +7,12 @@ repository.workspace = true
 
 [dependencies]
 globset = "0.4.22"
-kc-config = { version = "0.1.0", path = "../kc-config" }
-kc-providers = { version = "0.1.0", path = "../kc-providers" }
-kc-tools = { version = "0.1.0", path = "../kc-tools" }
+kc-config = { path = "../kc-config" }
+kc-providers = { path = "../kc-providers" }
+kc-tools = { path = "../kc-tools" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync"] }
 tokio-util = "0.7.20"
 
 [dev-dependencies]

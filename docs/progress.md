@@ -104,3 +104,37 @@
 
 - Next: M3. Compaction is what the review step needs; the 60-turn limit per step may also want raising for
   local runs.
+
+## 2026-12-07 — M3 live use (PR 4, in progress)
+- TUI (`kc`, `kc chat`): streaming text, reasoning folded to one line, tool calls as one line each with output and
+  diffs expanding on ctrl+o, a diff for every `edit` (`similar`), a status line (profile, mode, context used,
+  per-turn cache hit, prefill and decode tok/s, elapsed). Esc interrupts; typing while the agent works queues the
+  message and it goes in before the next request. Warms the server on start (one-token request with the fixed
+  prefix): 28 s cold after a long idle, after which the first real turn finds the prefix cached.
+- Permission prompts in the input box (y once, a always, n no, or type a reason); "always" writes the suggested rule
+  to `.kc/settings.toml`. `/permissions` lists mode, rules and their files; `/allow`, `/ask`, `/deny`, `/unrule` edit
+  them without losing comments.
+- Sessions: JSONL in `~/.kairos-code/sessions/<project>/`; `kc sessions`, `kc resume [N|id]`, `/sessions`,
+  `/resume`, `/clear`. `kc run` saves one too (`--no-session` to skip).
+- Compaction (auto at 75% of the window, `--compact-at`, `/compact`), plan mode with approval (`/plan`, then y),
+  thinking on for plan turns and off for execution turns, `/think`, project instructions from
+  `KAIROS.md` / `CLAUDE.md` / `AGENTS.md`. `kc run` prints one line per request with the cache hit.
+- Tests: 9 agent-loop tests against a scripted server (approvals once/always/deny, steering, compaction + session
+  replay, the compaction guard, plan-mode thinking) and 2 TUI tests that drive the app in-process with keys and render
+  it to a test terminal (approval, plan review, diff, queued messages).
+- Live, local server, a small real task (extend stats.py, write and run 33 unittest tests):
+
+  | Run | Compactions | Requests | Prompt (cached) | Out | Wall | Result |
+  |---|---|---|---|---|---|---|
+  | no compaction | 0 | 13 | 51k (93%) | 2.9k | 182 s | tests pass |
+  | forced at 4.6k, first version | 8 | 23 | 149k (56%) | 21.9k | 1256 s | tests pass, compacted every turn |
+  | forced, tail sized to threshold | 8 | 32 | 108k (71%) | 11.3k | 700 s | tests pass, re-read loop |
+  | forced, latest turn always kept | 1 | 12 | 37k (83%) | 3.2k | 198 s | tests pass |
+
+  Per-turn cache hit on normal turns was 94–99%; the dips are the first turn (system prompt only), turns after large
+  tool output (new tokens, not a miss) and the turn after a compaction. No cache warnings in any run. Cost per
+  compaction is in decisions ("Compaction threshold").
+- Not yet done for M3's "done when": a multi-hour session on a real repo in the TUI. The TUI has been started
+  against the local server (renders, warms, exits with the resume hint) and driven in tests, but not used by hand
+  for a long session yet.
+- Next: that long session (on this repo), fixing whatever it turns up, then M4.

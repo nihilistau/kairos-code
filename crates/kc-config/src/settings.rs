@@ -113,6 +113,8 @@ pub enum SettingsError {
     Parse(PathBuf, toml::de::Error),
     #[error("bad permission rule {0:?}: expected Tool or Tool(pattern)")]
     Rule(String),
+    #[error("editing {0}: {1}")]
+    Edit(PathBuf, String),
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -196,6 +198,33 @@ impl Settings {
         Ok(())
     }
 
+    pub fn list_mut(&mut self, list: List) -> &mut Vec<Rule> {
+        match list {
+            List::Allow => &mut self.allow,
+            List::Ask => &mut self.ask,
+            List::Deny => &mut self.deny,
+        }
+    }
+
+    /// Adds a rule in memory unless an equal one is already in that list.
+    pub fn add_rule(&mut self, list: List, rule: Rule) {
+        let l = self.list_mut(list);
+        if !l.iter().any(|r| r.to_string() == rule.to_string()) {
+            l.push(rule);
+        }
+    }
+
+    /// Removes a rule in memory from every source; returns how many went.
+    pub fn remove_rule(&mut self, list: List, rule: &str) -> usize {
+        let Ok(canon) = Rule::parse(rule, Source::Flag).map(|r| r.to_string()) else {
+            return 0;
+        };
+        let l = self.list_mut(list);
+        let before = l.len();
+        l.retain(|r| r.to_string() != canon);
+        before - l.len()
+    }
+
     /// Command-line flags: the highest precedence.
     pub fn add_flags(
         &mut self,
@@ -216,9 +245,124 @@ impl Settings {
     }
 }
 
+/// Which rule list a rule goes in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    Allow,
+    Ask,
+    Deny,
+}
+
+impl List {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Ask => "ask",
+            Self::Deny => "deny",
+        }
+    }
+}
+
+impl std::str::FromStr for List {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "allow" => Ok(Self::Allow),
+            "ask" => Ok(Self::Ask),
+            "deny" => Ok(Self::Deny),
+            _ => Err(format!("unknown rule list {s:?} (allow, ask, deny)")),
+        }
+    }
+}
+
+/// The settings file of a source, for a project rooted at `root`.
+pub fn file_for(source: Source, root: &Path) -> Option<PathBuf> {
+    match source {
+        Source::User => Settings::user_dir().map(|d| d.join("settings.toml")),
+        Source::Project => Some(root.join(".kc/settings.toml")),
+        Source::Local => Some(root.join(".kc/settings.local.toml")),
+        Source::Flag => None,
+    }
+}
+
+/// Adds (`add`) or removes a rule in a settings file, keeping the file's comments and layout. Creates the
+/// file when adding. Returns whether the file changed.
+pub fn edit_rule(path: &Path, list: List, rule: &str, add: bool) -> Result<bool, SettingsError> {
+    let parsed = Rule::parse(rule, Source::Flag)?;
+    let canon = parsed.to_string();
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && add => String::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(SettingsError::Io(path.to_owned(), e)),
+    };
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| SettingsError::Edit(path.to_owned(), e.to_string()))?;
+    let perms = doc
+        .entry("permissions")
+        .or_insert_with(toml_edit::table)
+        .as_table_mut()
+        .ok_or_else(|| {
+            SettingsError::Edit(path.to_owned(), "[permissions] is not a table".into())
+        })?;
+    let arr = perms
+        .entry(list.key())
+        .or_insert_with(|| toml_edit::value(toml_edit::Array::new()))
+        .as_array_mut()
+        .ok_or_else(|| {
+            SettingsError::Edit(path.to_owned(), format!("{} is not an array", list.key()))
+        })?;
+    let same = |v: &toml_edit::Value| {
+        v.as_str()
+            .and_then(|s| Rule::parse(s, Source::Flag).ok())
+            .is_some_and(|r| r.to_string() == canon)
+    };
+    let changed = if add {
+        if arr.iter().any(same) {
+            false
+        } else {
+            arr.push(canon.as_str());
+            true
+        }
+    } else {
+        let before = arr.len();
+        arr.retain(|v| !same(v));
+        arr.len() != before
+    };
+    if changed {
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d).map_err(|e| SettingsError::Io(d.to_owned(), e))?;
+        }
+        std::fs::write(path, doc.to_string()).map_err(|e| SettingsError::Io(path.to_owned(), e))?;
+    }
+    Ok(changed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_rule_keeps_comments_and_dedupes() {
+        let dir = std::env::temp_dir().join(format!("kc-edit-{}", std::process::id()));
+        let path = dir.join(".kc/settings.toml");
+        assert!(edit_rule(&path, List::Allow, "Shell( cargo test:* )", true).unwrap());
+        assert!(!edit_rule(&path, List::Allow, "Shell(cargo test:*)", true).unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("# mine\n{text}")).unwrap();
+        assert!(edit_rule(&path, List::Deny, "Shell(git push:*)", true).unwrap());
+        let s = Settings::load(&dir, None).unwrap();
+        assert_eq!(s.allow[0].to_string(), "Shell(cargo test:*)");
+        assert_eq!(s.deny[0].to_string(), "Shell(git push:*)");
+        assert!(edit_rule(&path, List::Allow, "Shell(cargo test:*)", false).unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with("# mine") && !text.contains("cargo test"),
+            "{text}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn rules_parse() {
