@@ -4,7 +4,8 @@
 //!   subagent's first question or its report; with `background` it returns at once (cloud workers can then
 //!   run side by side).
 //! - `wait` returns a subagent's next question or its final report; `reply` answers a question and waits
-//!   again; `cancel` stops one.
+//!   again; `tell` sends a running subagent more context or a new direction (it reads it before its next
+//!   step); `cancel` stops one.
 //! - Subagents call `message_orchestrator` with a question or blocker (and wait for the answer) or a progress
 //!   note (and carry on).
 //!
@@ -97,6 +98,8 @@ struct Sub {
     reply: mpsc::UnboundedSender<String>,
     out: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Out>>>,
     cancel: CancellationToken,
+    /// The subagent's steering queue: messages go in before its next request.
+    steer: Arc<Mutex<Vec<String>>>,
 }
 
 pub struct Team {
@@ -134,7 +137,7 @@ impl Team {
 
     /// The orchestrator's tools.
     pub fn tools(self: &Arc<Self>) -> Vec<Arc<dyn AsyncTool>> {
-        ["delegate", "wait", "reply", "cancel"]
+        ["delegate", "wait", "reply", "tell", "cancel"]
             .into_iter()
             .map(|k| {
                 Arc::new(OrchTool {
@@ -204,6 +207,7 @@ impl Team {
         if let Some(a) = &self.cfg.approver {
             agent.set_approver(a.clone());
         }
+        let steer = agent.steering();
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (reply_tx, reply_rx) = mpsc::unbounded_channel();
         let reply_rx = Arc::new(tokio::sync::Mutex::new(reply_rx));
@@ -237,6 +241,7 @@ impl Team {
                 reply: reply_tx,
                 out: Arc::new(tokio::sync::Mutex::new(out_rx)),
                 cancel: cancel.clone(),
+                steer,
             },
         );
         let events = self.cfg.events.clone();
@@ -349,6 +354,20 @@ impl Team {
         Ok(())
     }
 
+    fn tell(&self, id: &str, text: &str) -> Result<(), String> {
+        let subs = self.subs.lock().expect("subs lock");
+        let s = subs
+            .get(id)
+            .ok_or_else(|| format!("no running subagent {id:?}"))?;
+        s.steer
+            .lock()
+            .expect("steer lock")
+            .push(format!("Message from the orchestrator: {text}"));
+        drop(subs);
+        self.mail("orchestrator", id, "tell", text);
+        Ok(())
+    }
+
     fn cancel(&self, id: &str) -> Result<(), String> {
         let subs = self.subs.lock().expect("subs lock");
         let s = subs
@@ -395,6 +414,11 @@ impl AsyncTool for OrchTool {
                 json!({"type": "object", "properties": {"id": {"type": "string"}, "text": {"type": "string"}},
                        "required": ["id", "text"]}),
             ),
+            "tell" => (
+                "Send a running subagent more context or a change of direction; it reads it before its next                  step. Returns at once.",
+                json!({"type": "object", "properties": {"id": {"type": "string"}, "text": {"type": "string"}},
+                       "required": ["id", "text"]}),
+            ),
             _ => (
                 "Stop a subagent; returns what it reported.",
                 json!({"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}),
@@ -424,6 +448,10 @@ impl AsyncTool for OrchTool {
                     }
                 }
                 "wait" => team.wait(&id, &cancel).await,
+                "tell" => {
+                    team.tell(&id, args["text"].as_str().unwrap_or_default())?;
+                    Ok(format!("sent to {id}"))
+                }
                 "reply" => {
                     team.send_reply(&id, args["text"].as_str().unwrap_or_default())?;
                     team.wait(&id, &cancel).await
