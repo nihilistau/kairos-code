@@ -149,7 +149,19 @@
   to read PLAN.md first.
 - Fix: the compaction note now says to trust the summary, not re-read what it covers or redo finished steps
   (docs included), update a stale todo list and read only the lines about to change; the system prompt says to
-  grep large files and read just those lines. Rerun pending.
+  grep large files and read just those lines.
+- Run 2 (with that fix): after its first compaction it went straight to editing, so the note works. But all three
+  tasks ran into the 150-turn limit (6927 s, 455 requests, 26M prompt tokens at 98% cached, 7 compactions of
+  78-152 s each). Task 1 left a sound fetch tool and domain rules with one wrong test it never saw fail; tasks 2
+  and 3 changed nothing. Three causes:
+  - `cargo test 2>&1 | Select-Object -Last 25` was refused headless: the `&` in `2>&1` split the line and the
+    bare `1` matched no allow rule (20 refusals). Fixed in the splitter.
+  - The model circled through the same five `Select-String` searches, identical arguments and output, for most
+    of tasks 2 and 3. A call whose result is the same as the same call before now says so and asks for the next
+    step (`repeats` in the stop line).
+  - PowerShell 7 wraps `Select-String` matches in escape codes even into a pipe; shell output is now stripped
+    of them and `NO_COLOR` is set.
+  Run 3 with all of these pending.
 
 ## 2026-12-07 — M4 orchestration, cloud-only arm
 - `kc eval --arm team -P openrouter-glm-5.3 --worker openrouter-qwen4-35b-a3b --max-spend 3`: **75/75, 1613 s,
