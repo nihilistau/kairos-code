@@ -25,8 +25,54 @@ pub struct Vision {
     pub max_tokens: u32,
 }
 
+impl Vision {
+    /// Asks the model `prompt` about one PNG. Returns its answer and the request's prompt tokens. Blocks on
+    /// the async runtime, so call it from a tool (tools run on blocking threads).
+    pub fn ask(&self, prompt: String, png: &[u8]) -> Result<(String, u64), String> {
+        use base64::Engine as _;
+        use kc_providers::{ChatRequest, Image, Message, ReasoningControl};
+        let mut msg = Message::user(prompt);
+        msg.images.push(Image {
+            media_type: "image/png".into(),
+            data: base64::engine::general_purpose::STANDARD.encode(png),
+        });
+        let req = ChatRequest {
+            messages: vec![msg],
+            max_tokens: Some(self.max_tokens),
+            reasoning: ReasoningControl::default(),
+            ..ChatRequest::default()
+        };
+        let backend = self.backend.clone();
+        let rt = tokio::runtime::Handle::try_current()
+            .map_err(|_| "the vision model needs the async runtime".to_string())?;
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let done = rt
+            .block_on(async move { backend.chat(&req, &mut |_| {}, &cancel).await })
+            .map_err(|err| format!("vision model {}: {err}", self.name))?;
+        let answer = done.message.content.trim();
+        if answer.is_empty() {
+            return Err(format!("vision model {} gave no answer", self.name));
+        }
+        Ok((answer.to_owned(), done.usage.prompt_tokens))
+    }
+}
+
+/// An image file's bytes (PNG or JPEG) as a PNG no larger than `max_side` on either side, with its size.
+pub fn fit_png(bytes: &[u8], max_side: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    let img = image::load_from_memory(bytes).map_err(|e| format!("not a readable image: {e}"))?;
+    let img = if img.width().max(img.height()) > max_side {
+        img.resize(max_side, max_side, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| format!("encoding the image: {e}"))?;
+    Ok((png, img.width(), img.height()))
+}
+
 /// The desktop tools, or none where computer use isn't supported (anything but Windows).
-pub fn tools(vision: Option<Vision>) -> Vec<Arc<dyn Tool>> {
+pub fn tools(vision: Option<Arc<Vision>>) -> Vec<Arc<dyn Tool>> {
     #[cfg(windows)]
     {
         tools::all(vision)

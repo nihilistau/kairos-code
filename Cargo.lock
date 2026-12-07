@@ -987,6 +987,8 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1131,13 +1133,20 @@ dependencies = [
 
 [[package]]
 name = "kc-apps"
-version = "0.0.7"
+version = "0.0.8"
+dependencies = [
+ "kc-desktop",
+ "kc-tools",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "kc-cli"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "clap",
+ "kc-apps",
  "kc-config",
  "kc-core",
  "kc-desktop",
@@ -1157,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "kc-config"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "serde",
  "thiserror",
@@ -1167,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "kc-core"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "globset",
  "kc-config",
@@ -1183,7 +1192,7 @@ dependencies = [
 
 [[package]]
 name = "kc-desktop"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -1198,7 +1207,7 @@ dependencies = [
 
 [[package]]
 name = "kc-mcp"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "kc-tools",
  "reqwest",
@@ -1210,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "kc-providers"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "futures-util",
  "kc-config",
@@ -1224,7 +1233,7 @@ dependencies = [
 
 [[package]]
 name = "kc-server"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "axum",
  "futures-util",
@@ -1243,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "kc-tools"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "globset",
  "ignore",
@@ -3022,3 +3031,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d56377fd46368984a170bc5aac5567e52ca5da874caa60bea39fcbca78fb658b"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+dependencies = [
+ "zune-core",
+]
