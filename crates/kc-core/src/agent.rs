@@ -7,6 +7,7 @@ use crate::instructions::Instructions;
 use crate::permissions::{Policy, Verdict, suggest_rule};
 use crate::runlog::RunLog;
 use crate::session::SessionStore;
+use crate::slots::SlotManager;
 use kc_config::settings::{self, List, Mode, Rule, Source};
 use kc_providers::{
     Backend, ChatRequest, Completion, FinishReason, Message, ReasoningControl, Role, StreamEvent,
@@ -15,6 +16,8 @@ use kc_providers::{
 use kc_tools::{Ctx, Tool};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
@@ -43,6 +46,32 @@ pub struct Config {
     pub compact_at: f32,
     /// Project instructions, added to the system prompt.
     pub instructions: Option<Instructions>,
+    /// What this agent is for in a team (orchestrator, worker, reviewer), added to the system prompt.
+    pub role_note: Option<String>,
+}
+
+impl Config {
+    /// A profile's defaults: its sampler, context and reasoning; planning turns think with its budget.
+    pub fn from_profile(p: &kc_config::profile::Profile) -> Self {
+        let reasoning = ReasoningControl {
+            enabled: p.reasoning.thinking,
+            budget: p.reasoning.budget,
+        };
+        Self {
+            reasoning,
+            plan_reasoning: Some(ReasoningControl {
+                enabled: true,
+                budget: reasoning.budget.or(Some(8000)),
+            }),
+            max_tokens: p.sampler.max_tokens,
+            temperature: p.sampler.temperature,
+            top_p: p.sampler.top_p,
+            top_k: p.sampler.top_k,
+            min_p: p.sampler.min_p,
+            context: p.context,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for Config {
@@ -61,7 +90,36 @@ impl Default for Config {
             keep_reasoning: false,
             compact_at: DEFAULT_COMPACT_AT,
             instructions: None,
+            role_note: None,
         }
+    }
+}
+
+pub type ToolFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
+
+/// A tool that waits on something other than the disk or a process: another agent, a person. Always
+/// allowed by the permission policy (it acts only on the agent's own team), run on the async runtime.
+pub trait AsyncTool: Send + Sync {
+    fn def(&self) -> ToolDef;
+    fn call(&self, args: Value, cancel: CancellationToken) -> ToolFuture;
+}
+
+/// Money spent on cloud models, shared by every agent in a team, with an optional cap.
+#[derive(Debug, Default)]
+pub struct Spend {
+    pub used: Mutex<f64>,
+    pub cap: Option<f64>,
+}
+
+impl Spend {
+    pub fn add(&self, d: f64) {
+        *self.used.lock().expect("spend lock") += d;
+    }
+    pub fn used(&self) -> f64 {
+        *self.used.lock().expect("spend lock")
+    }
+    pub fn over(&self) -> bool {
+        self.cap.is_some_and(|c| self.used() >= c)
     }
 }
 
@@ -133,6 +191,8 @@ pub enum StopReason {
     Done,
     MaxTurns,
     TokenBudget,
+    /// The team's cloud spending cap was reached.
+    SpendCap,
     ContextFull,
     Cancelled,
 }
@@ -152,10 +212,33 @@ pub struct Totals {
     pub tool_errors: u32,
     pub refused: u32,
     pub repairs: u32,
+    /// Tool calls that returned the same as the same call before.
+    pub repeats: u32,
     pub cache_warnings: u32,
     pub compactions: u32,
     pub cost: f64,
     pub wall_s: f64,
+}
+
+impl Totals {
+    /// Adds another agent's numbers (a team's subagents into the orchestrator's, for one summary row).
+    pub fn add(&mut self, o: &Totals) {
+        self.requests += o.requests;
+        self.prompt_tokens += o.prompt_tokens;
+        self.cached_tokens += o.cached_tokens;
+        self.completion_tokens += o.completion_tokens;
+        self.reasoning_tokens += o.reasoning_tokens;
+        self.prefill_ms += o.prefill_ms;
+        self.decode_ms += o.decode_ms;
+        self.tool_calls += o.tool_calls;
+        self.tool_errors += o.tool_errors;
+        self.refused += o.refused;
+        self.repairs += o.repairs;
+        self.repeats += o.repeats;
+        self.cache_warnings += o.cache_warnings;
+        self.compactions += o.compactions;
+        self.cost += o.cost;
+    }
 }
 
 pub struct Agent {
@@ -168,6 +251,11 @@ pub struct Agent {
     session: Option<SessionStore>,
     approver: Option<mpsc::UnboundedSender<Approval>>,
     steer: Arc<Mutex<Vec<String>>>,
+    /// Names this agent to the slot manager and in logs.
+    pub id: String,
+    slots: Option<Arc<SlotManager>>,
+    async_tools: Vec<Arc<dyn AsyncTool>>,
+    spend: Option<Arc<Spend>>,
     pub messages: Vec<Message>,
     pub totals: Totals,
     last_prompt: u64,
@@ -180,6 +268,8 @@ pub struct Agent {
     auto_compact_off: bool,
     /// The current task and anything steered into it, kept verbatim across compaction.
     last_task: String,
+    /// Tool calls since the last compaction: call (name and arguments) to (times, hash of the result).
+    calls_seen: std::collections::HashMap<String, (u32, u64)>,
 }
 
 /// Below this many free tokens the loop stops instead of sending another request.
@@ -190,6 +280,9 @@ const SUMMARY_MAX: u32 = 2048;
 /// compaction threshold, so the result is well under it.
 const TAIL_TOKENS: u64 = 8000;
 
+const EMPTY_TURN_NUDGE: &str = "Your last turn ended with no answer and no tool call. Carry on with the task: \
+call a tool, or if the task is done, give your final answer.";
+
 const COMPACT_PROMPT: &str = "Pause the task. The earlier messages are about to be removed to free context, \
 and you will continue from a summary. Write that summary now: the task and every constraint the user gave; \
 what has been done (files created or changed, commands run and what they showed); decisions made and why; the \
@@ -197,7 +290,11 @@ current state and what is left to do, in order; exact paths, names and error mes
 the summary only, as plain text, in under 400 words. Do not call tools.";
 
 /// The fixed system prompt. Kept short: every token here is prefilled on the first request of every run.
-pub fn system_prompt(ctx: &Ctx, instructions: Option<&Instructions>) -> String {
+pub fn system_prompt(
+    ctx: &Ctx,
+    instructions: Option<&Instructions>,
+    role_note: Option<&str>,
+) -> String {
     let os = if cfg!(windows) {
         "Windows"
     } else {
@@ -214,11 +311,20 @@ pub fn system_prompt(ctx: &Ctx, instructions: Option<&Instructions>) -> String {
          - Paths are relative to the project folder.\n\
          - Read a file before editing it. edit needs old_string to match exactly once; prefer it to rewriting \
          whole files.\n\
+         - In large files, grep for what you need and read just those lines (offset/limit).\n\
          - Run tests and commands with shell. Keep output short (quiet flags, head/tail).\n\
          - For multi-step work, keep a todo list.\n\
          - When the task is complete, reply with a short summary and no tool call.",
         root = ctx.root.display()
     );
+    if let Some(r) = role_note {
+        s.push_str(
+            "
+
+",
+        );
+        s.push_str(r);
+    }
     if let Some(i) = instructions {
         s.push_str(&format!(
             "\n\nProject instructions (from {}):\n{}",
@@ -245,6 +351,7 @@ impl Agent {
         let messages = vec![Message::system(system_prompt(
             &ctx,
             cfg.instructions.as_ref(),
+            cfg.role_note.as_deref(),
         ))];
         Self {
             backend,
@@ -256,6 +363,10 @@ impl Agent {
             session: None,
             approver: None,
             steer: Arc::default(),
+            id: "main".into(),
+            slots: None,
+            async_tools: Vec::new(),
+            spend: None,
             messages,
             totals: Totals::default(),
             last_prompt: 0,
@@ -264,6 +375,7 @@ impl Agent {
             cache_seen: false,
             auto_compact_off: false,
             last_task: String::new(),
+            calls_seen: Default::default(),
         }
     }
 
@@ -300,6 +412,41 @@ impl Agent {
         self.last_prompt = 0;
         self.last_seen = 0;
         self.seen_len = 0;
+    }
+
+    /// Takes turns on a shared llama-server slot with the other agents using `slots`.
+    pub fn set_slots(&mut self, slots: Arc<SlotManager>) {
+        self.slots = Some(slots);
+    }
+
+    /// This agent is done with the shared slot: its KV is dropped rather than parked.
+    pub async fn leave_slot(&self) {
+        if let Some(s) = &self.slots {
+            s.retire(&self.id).await;
+        }
+    }
+
+    pub fn add_async_tool(&mut self, t: Arc<dyn AsyncTool>) {
+        self.async_tools.push(t);
+    }
+
+    pub fn set_spend(&mut self, s: Arc<Spend>) {
+        self.spend = Some(s);
+    }
+
+    pub fn backend(&self) -> &Backend {
+        &self.backend
+    }
+
+    /// The slot for one request; None without a shared slot. A cold slot means the next prompt re-prefills,
+    /// so the cache check is skipped for it.
+    async fn take_slot(&mut self) -> Option<crate::slots::SlotGuard> {
+        let s = self.slots.clone()?;
+        let g = s.acquire(&self.id, &self.backend).await;
+        if g.cold {
+            self.last_prompt = 0;
+        }
+        Some(g)
     }
 
     /// Tool calls that need approval go to this channel instead of being refused.
@@ -360,6 +507,7 @@ impl Agent {
                 description: t.description().into(),
                 parameters: t.schema(),
             })
+            .chain(self.async_tools.iter().map(|t| t.def()))
             .collect()
     }
 
@@ -463,6 +611,7 @@ impl Agent {
         on: &mut (dyn FnMut(Event) + Send),
         cancel: &CancellationToken,
     ) -> Result<StopReason, kc_providers::ProviderError> {
+        let mut empty_turns = 0u32;
         Ok(loop {
             if cancel.is_cancelled() {
                 break StopReason::Cancelled;
@@ -483,6 +632,9 @@ impl Agent {
                 .is_some_and(|m| self.totals.completion_tokens >= m)
             {
                 break StopReason::TokenBudget;
+            }
+            if self.spend.as_ref().is_some_and(|s| s.over()) {
+                break StopReason::SpendCap;
             }
             let context = u64::from(self.cfg.context);
             let est = self.next_prompt_estimate();
@@ -506,8 +658,10 @@ impl Agent {
             req.max_tokens = req
                 .max_tokens
                 .map(|m| m.min(u32::try_from(room).unwrap_or(u32::MAX)));
+            let slot = self.take_slot().await;
             let mut fwd = |e: StreamEvent| on(Event::Model(e));
             let c = self.backend.chat(&req, &mut fwd, cancel).await?;
+            drop(slot);
             self.account(*turns, &c, on);
             let finish = c.finish;
             let mut kept = c.message.clone();
@@ -538,6 +692,21 @@ impl Agent {
                 if !self.steer.lock().expect("steer lock").is_empty() {
                     continue;
                 }
+                // A turn that is all reasoning and then nothing isn't an answer (seen on OpenRouter: 21k
+                // reasoning tokens, empty content). Ask twice before taking it as the end.
+                if self
+                    .messages
+                    .last()
+                    .is_some_and(|m| m.content.trim().is_empty())
+                    && empty_turns < 2
+                {
+                    empty_turns += 1;
+                    on(Event::Warning(
+                        "the model ended its turn with no answer and no tool call; asking it to go on".into(),
+                    ));
+                    self.push(Message::user(EMPTY_TURN_NUDGE));
+                    continue;
+                }
                 break StopReason::Done;
             }
             for call in calls {
@@ -550,6 +719,37 @@ impl Agent {
                 self.push(Message::tool_result(call.id, result));
             }
         })
+    }
+
+    /// One more request after a run stopped on a budget, asking for a handover in `prompt`; the history is the
+    /// cached prefix, so it costs only the answer. Both turns go into the history. None if there is no room
+    /// or nothing came back.
+    pub async fn wrap_up(
+        &mut self,
+        prompt: &str,
+        on: &mut (dyn FnMut(Event) + Send),
+        cancel: &CancellationToken,
+    ) -> Option<String> {
+        let before = self.next_prompt_estimate();
+        let room = u64::from(self.cfg.context).saturating_sub(before + 300);
+        if room < 512 || cancel.is_cancelled() {
+            return None;
+        }
+        let mut req = self.request();
+        req.reasoning = ReasoningControl::default();
+        req.messages.push(Message::user(prompt));
+        req.max_tokens = Some(SUMMARY_MAX.min(u32::try_from(room).unwrap_or(u32::MAX)));
+        let slot = self.take_slot().await;
+        let c = self.backend.chat(&req, &mut |_| {}, cancel).await.ok()?;
+        drop(slot);
+        self.account(0, &c, on);
+        let text = c.message.content.trim().to_owned();
+        if text.is_empty() {
+            return None;
+        }
+        self.push(Message::user(prompt));
+        self.push(Message::new(Role::Assistant, text.clone()));
+        Some(text)
     }
 
     /// Replaces history with a summary written by the model, keeping the system prompt, the current task
@@ -568,7 +768,9 @@ impl Agent {
         req.messages.push(Message::user(COMPACT_PROMPT));
         let room = u64::from(self.cfg.context).saturating_sub(before + 300);
         req.max_tokens = Some(SUMMARY_MAX.min(u32::try_from(room).unwrap_or(u32::MAX)));
+        let slot = self.take_slot().await;
         let c = self.backend.chat(&req, &mut |_| {}, cancel).await?;
+        drop(slot);
         self.account(0, &c, on);
         let summary = c.message.content.trim().to_owned();
         if c.finish == FinishReason::Cancelled || summary.is_empty() {
@@ -608,6 +810,7 @@ impl Agent {
                 && !m.content.is_empty()
                 && self.last_task.ends_with(m.content.as_str())
         });
+        self.calls_seen.clear();
         let todos = self
             .ctx
             .todos
@@ -629,7 +832,11 @@ impl Agent {
         if !todos.is_empty() {
             text.push_str(&format!("\n\nYour todo list:\n{todos}"));
         }
-        text.push_str("\n\nContinue from here.");
+        text.push_str(
+            "\n\nTrust this summary: don't re-read files to learn again what it already says, and don't redo \
+             steps it lists as done (that includes reading the project's docs). Bring the todo list up to date if \
+             it is stale, then go on with the next step, reading only the lines you are about to change.",
+        );
         let mut fresh = vec![self.messages[0].clone(), Message::user(text)];
         fresh.extend(tail);
         if let Some(s) = &mut self.session {
@@ -683,6 +890,9 @@ impl Agent {
         t.reasoning_tokens += u.reasoning_tokens.unwrap_or(0);
         t.repairs += c.repairs.len() as u32;
         t.cost += u.cost.unwrap_or(0.0);
+        if let (Some(s), Some(c)) = (&self.spend, u.cost) {
+            s.add(c);
+        }
         if let Some(s) = &c.server_timings {
             t.prefill_ms += s.prompt_ms;
             t.decode_ms += s.predicted_ms;
@@ -779,6 +989,39 @@ impl Agent {
         cancel: &CancellationToken,
     ) -> String {
         self.totals.tool_calls += 1;
+        if let Some(t) = self
+            .async_tools
+            .iter()
+            .find(|t| t.def().name == name)
+            .cloned()
+        {
+            let summary = summarize(name, args);
+            on(Event::ToolStart {
+                name: name.into(),
+                summary: summary.clone(),
+                args: args.clone(),
+            });
+            let t0 = Instant::now();
+            let res = t.call(args.clone(), cancel.clone()).await;
+            let (ok, text) = match res {
+                Ok(t) => (true, t),
+                Err(e) => {
+                    self.totals.tool_errors += 1;
+                    (false, format!("error: {e}"))
+                }
+            };
+            self.log.write(
+                "tool",
+                json!({"tool": name, "summary": summary, "ok": ok,
+                       "ms": t0.elapsed().as_millis() as u64, "output": kc_tools::clip(&text, 2000)}),
+            );
+            on(Event::ToolEnd {
+                name: name.into(),
+                ok,
+                preview: kc_tools::clip(&text, 2000),
+            });
+            return text;
+        }
         let Some(tool) = self.tools.iter().find(|t| t.name() == name).cloned() else {
             self.totals.tool_errors += 1;
             return format!("error: no tool named {name:?}");
@@ -866,7 +1109,36 @@ impl Agent {
             ok,
             preview: kc_tools::clip(&text, 2000),
         });
-        text
+        self.note_repeat(name, args, text)
+    }
+
+    /// Small models can circle through the same searches for dozens of turns. When a call returns exactly
+    /// what the same call returned before, say so, which nothing else in the history does.
+    fn note_repeat(&mut self, name: &str, args: &Value, text: String) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut h);
+        let hash = h.finish();
+        let key = format!("{name} {args}");
+        let e = self.calls_seen.entry(key).or_insert((0, hash));
+        if e.1 != hash {
+            *e = (0, hash);
+        }
+        e.0 += 1;
+        let times = e.0;
+        if times < 2 {
+            return text;
+        }
+        self.totals.repeats += 1;
+        self.log.write(
+            "repeat",
+            json!({"tool": name, "args": args, "times": times}),
+        );
+        format!(
+            "{text}\n[You have made this exact call {times} times and got this same result each time; \
+             nothing has changed. Don't look it up again: use what you have to take the next step of the \
+             task (make the edit, run the check) or finish.]"
+        )
     }
 
     /// "Always allow": the rule takes effect now and is written to the project settings.
@@ -988,7 +1260,7 @@ mod tests {
     #[test]
     fn system_prompt_without_instructions() {
         let ctx = Ctx::new("/tmp/project");
-        let prompt = system_prompt(&ctx, None);
+        let prompt = system_prompt(&ctx, None, None);
         assert!(prompt.contains("Kairos Code"));
         assert!(prompt.contains("/tmp/project"));
         assert!(prompt.contains("todo list"));
@@ -1002,7 +1274,7 @@ mod tests {
             file: "KAIROS.md".into(),
             text: "Use tabs for indentation.".into(),
         };
-        let prompt = system_prompt(&ctx, Some(&inst));
+        let prompt = system_prompt(&ctx, Some(&inst), None);
         assert!(prompt.contains("Kairos Code"));
         assert!(prompt.contains("/home/user/proj"));
         assert!(prompt.contains("Project instructions (from KAIROS.md)"));

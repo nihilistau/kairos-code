@@ -138,3 +138,98 @@
   against the local server (renders, warms, exits with the resume hint) and driven in tests, but not used by hand
   for a long session yet.
 - Next: that long session (on this repo), fixing whatever it turns up, then M4.
+
+## 2026-12-07 — M3 long session, first attempt (dogfood)
+- `kc run` on a worktree of this repo, local server, three tasks from a prompt file (a `fetch` tool with
+  `Fetch(domain)` rules, a TUI `/export`, tests for `summarize`/`system_prompt`). Stopped by hand after 63
+  requests and ~45 min on task 1 with **no file edited**: it read nearly every file of the workspace whole, hit the
+  75% threshold, compacted (3 times: 105k→18k in 245 s, 98k→13k in 146 s, 100k→8k in 124 s), then read the same
+  files again. The summaries were good (task, a 7-step plan, key facts), so the loss was after them: the carried
+  todo list still said "reading in progress", the note ended with a bare "Continue from here." and CLAUDE.md says
+  to read PLAN.md first.
+- Fix: the compaction note now says to trust the summary, not re-read what it covers or redo finished steps
+  (docs included), update a stale todo list and read only the lines about to change; the system prompt says to
+  grep large files and read just those lines.
+- Run 2 (with that fix): after its first compaction it went straight to editing, so the note works. But all three
+  tasks ran into the 150-turn limit (6927 s, 455 requests, 26M prompt tokens at 98% cached, 7 compactions of
+  78-152 s each). Task 1 left a sound fetch tool and domain rules with one wrong test it never saw fail; tasks 2
+  and 3 changed nothing. Three causes:
+  - `cargo test 2>&1 | Select-Object -Last 25` was refused headless: the `&` in `2>&1` split the line and the
+    bare `1` matched no allow rule (20 refusals). Fixed in the splitter.
+  - The model circled through the same five `Select-String` searches, identical arguments and output, for most
+    of tasks 2 and 3. A call whose result is the same as the same call before now says so and asks for the next
+    step (`repeats` in the stop line).
+  - PowerShell 7 wraps `Select-String` matches in escape codes even into a pipe; shell output is now stripped
+    of them and `NO_COLOR` is set.
+- Run 3 (all fixes): **all three tasks done**, 202 requests, 5132 s (85 min), one compaction (99k -> 5k, 74 s),
+  0 repeats, 8 refusals (none for test commands), 96-97% of prompt tokens cached, decode 16-20 tok/s.
+
+  | Task | Requests | Wall | Result |
+  |---|---|---|---|
+  | fetch tool + `Fetch(domain)` rules | 44 | 1185 s | done; review found 2 bugs offline tests couldn't (requested the host, no TLS) |
+  | TUI `/export` | 70 | 1781 s | done, with tests |
+  | `summarize` / `system_prompt` tests | 88 | 2166 s | done, 11 tests |
+
+  fmt, clippy and all 88 tests passed on its tree without help. PR 5 has its work unedited plus a review commit.
+  This meets M3's "a long session on a real repo"; done headless with `kc run`, not by hand in the TUI.
+
+## 2026-12-07 — M4 orchestration, cloud-only arm
+- `kc eval --arm team -P openrouter-glm-5.3 --worker openrouter-qwen4-35b-a3b --max-spend 3`: **75/75, 1613 s,
+  $0.35** (orchestrator $0.27, 72 requests, 98% cached; three subagents, 95 requests, 149k output tokens).
+- All three subagents (implementation, tests, review) ran out of turns: the orchestrator gave them 40, 30 and 25.
+  Their "reports" were their last half-sentence ("(no report)", "let me diagnose:"), so the orchestrator redid
+  the finishing work itself; the score is mostly GLM's. Fix: a subagent that stops on a budget gets one more
+  tool-free request for a handover (done, checked, left, next), and the orchestrator note says to leave
+  `max_turns` alone unless a piece is small.
+- Reruns, one fix each (GLM-5.3 orchestrator, Qwen4 workers, both OpenRouter, `--max-spend 3`):
+
+  | Run | Fix in | Score | Wall | Spend | What the workers did |
+  |---|---|---|---|---|---|
+  | 1 | — | 75/75 | 1613 s | $0.35 | all three out of turns, half-sentence reports |
+  | 2 | handover report | 0/75 | 630 s | $0.54 | 21k reasoning tokens then empty answers, taken as done; orchestrator out of turns |
+  | 3 | empty turn is not the end | 74/75 | 1853 s | $0.24 | implementer still empty after two nudges; tests and review fine |
+  | 4 | reasoning backstop at 1.5x budget | 75/75 | 837 s | $0.59 | both reported properly |
+
+  OpenRouter's Qwen4 doesn't keep to `reasoning.max_tokens`: 16k ran to 21-29k and ended with no content. The
+  stream is now cut at 1.5x the budget and re-asked with thinking off, as already done for backends with no cap.
+  One run each, so the spread between runs is not known yet.
+
+## 2026-12-08 — M4 local arms, slot parking, edge-case suite
+- Local arms, first runs (server without `--slot-save-path`, so every handover re-prefilled):
+
+  | Arm | Score | Edge | Wall | Spend |
+  |---|---|---|---|---|
+  | local-only (Qwen4 local orchestrator and workers) | 75/75 | 64/74 | 4217 s | $0 |
+  | hybrid (GLM-5.3 orchestrator, Qwen4 local workers) | 73/75 | 66/74 | 6272 s | $0.16 |
+  | cloud-only, run 4 (from above) | 75/75 | 72/74 | 837 s | $0.59 |
+
+- Restarted llama-server with `--slot-save-path` (same command otherwise). Measured on 18.9k tokens: prefill
+  98.6 s (192 tok/s; `-ncmoe 40` keeps experts on the CPU), save 0.55 s (435 MB file), restore 0.7 s, after
+  which 18,875 of 18,879 tokens were cached. A handover that restores instead of re-prefilling saves about
+  5 s per 1k tokens of history.
+- Local-only rerun with parking: **69/75, edge 64/74, 5431 s**. Slot: 3 handovers, 2 saves (11.9 s), 1 restore
+  (1.4 s). Prefill 495 s against 715 s before; decode 4710 s against 3411 s. The orchestrator delegated the
+  whole job to one worker, which used its 80 turns; the orchestrator then debugged with 65 `python -c` calls of
+  its own until it ran out too, leaving SUM over ranges broken. One run each, so the score and wall time
+  differences are the trajectory, not parking. Parking worked, but with one worker there was one restore.
+- The first parked attempt failed: D: was full and the first save failed, so parking switched off. Slot
+  files run to 1-3 GB each; `target/slots` needs room.
+- The worker's 3 GB save at the end was wasted: it had finished. Finished agents are now retired and their KV
+  dropped (see decisions).
+- Reviewed the local-only run's code by hand: sound design (no-recursion dependency walk, memoised, cycles
+  through ranges caught), but `ROUND(1250,-2)` gives 1250, a 3,000-term formula raises `RecursionError` out of
+  `get()`, and there are leftovers from its rewrites. None of it is caught by the 75 tests, so there is now a
+  second hidden suite, `test_edge.py`, scored apart (decisions, 2026-12-08). Edge scores of the earlier runs:
+
+  | Run | Main | Edge |
+  |---|---|---|
+  | kc staged, Qwen4 cloud | 75/75 | 72/74 |
+  | kc staged, Qwen4 local (two runs) | 73, 74 | 73, 68 |
+  | kc team, cloud-only (runs 1, 3, 4) | 75, 74, 75 | 70, 70, 72 |
+  | Claude Code staged: GLM-5.3 / DeepSeek V4.1 Flash | 75 / 75 | 74 / 74 |
+  | Claude Code staged: MiMo V2.6 Pro / Qwen4 cloud / Qwen4 local | 75 / 75 / — | 73 / 73 / 71 |
+
+  The most common failures: a 3,000-term formula crashing (13 of 21 runs), complex numbers from `(-8)^(1/3)`,
+  full reads of a 5,000-cell chain taking 40-160 s, and `="a1"=1` giving `#VALUE!`.
+- Next: M4 PR and v0.0.5, then M5. The local orchestrator handing one worker the whole job is the M4 weakness
+  to take into later work.

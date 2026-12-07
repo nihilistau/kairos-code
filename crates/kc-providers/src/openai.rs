@@ -210,6 +210,53 @@ impl OpenAiCompat {
         Ok(tokens["tokens"].as_array().map(|t| t.len() as u64))
     }
 
+    /// llama-server's root URL (without `/v1`), which identifies the server and its slots. `None` for other
+    /// dialects.
+    pub fn slot_server(&self) -> Option<String> {
+        (self.dialect == Dialect::LlamaServer).then(|| {
+            self.base_url
+                .trim_end_matches('/')
+                .trim_end_matches("/v1")
+                .to_owned()
+        })
+    }
+
+    /// Saves or restores slot `slot`'s KV cache to or from `filename` (a bare name inside the server's
+    /// `--slot-save-path`). Returns the server's reported milliseconds, or the wall time if it sent none.
+    pub async fn slot_action(
+        &self,
+        slot: u32,
+        action: SlotAction,
+        filename: &str,
+    ) -> Result<f64, ProviderError> {
+        let root = self.slot_server().ok_or_else(|| {
+            ProviderError::Unsupported("slot save/restore needs llama-server".into())
+        })?;
+        let t0 = std::time::Instant::now();
+        let resp = self
+            .http
+            .post(format!("{root}/slots/{slot}?action={}", action.name()))
+            .json(&json!({"filename": filename}))
+            .send()
+            .await?;
+        let status = resp.status();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            let msg = body["error"]["message"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| body.to_string());
+            return Err(ProviderError::Status(status.as_u16(), msg));
+        }
+        let key = match action {
+            SlotAction::Save => "save_ms",
+            SlotAction::Restore => "restore_ms",
+        };
+        Ok(body["timings"][key]
+            .as_f64()
+            .unwrap_or_else(|| t0.elapsed().as_secs_f64() * 1000.0))
+    }
+
     /// `base_url` with `/v1` added for servers configured by host only (llama-server's root also serves
     /// `/health`, so profiles name the root).
     fn api_base(&self) -> String {
@@ -218,6 +265,21 @@ impl OpenAiCompat {
             b.to_owned()
         } else {
             format!("{b}/v1")
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotAction {
+    Save,
+    Restore,
+}
+
+impl SlotAction {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Save => "save",
+            Self::Restore => "restore",
         }
     }
 }

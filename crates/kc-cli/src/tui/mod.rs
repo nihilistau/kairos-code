@@ -35,6 +35,8 @@ pub struct TuiArgs {
     pub model: ModelArgs,
     #[command(flatten)]
     pub perms: PermArgs,
+    #[command(flatten)]
+    pub team: crate::common::TeamArgs,
     /// Model requests allowed per message before stopping.
     #[arg(long, default_value_t = 200)]
     pub max_turns: u32,
@@ -65,6 +67,8 @@ enum Msg {
     Paste(String),
     Resize,
     Agent(Event),
+    /// An event from a subagent of the team.
+    Sub(String, Event),
     Approval(Approval),
     Done(Box<Agent>, JobKind, Result<Option<StopReason>, String>),
     Warmed(Box<Agent>, Result<Completion, String>),
@@ -119,6 +123,7 @@ pub struct App {
     stats: Stats,
     tx: mpsc::UnboundedSender<Msg>,
     quit: bool,
+    team: Option<crate::common::TeamHandle>,
 }
 
 fn mode_name(m: Mode) -> &'static str {
@@ -224,6 +229,7 @@ impl App {
             stats: Stats::default(),
             tx,
             quit: false,
+            team: None,
         }
     }
 
@@ -240,13 +246,48 @@ impl App {
             self.args.max_turns,
             None,
             log,
+            self.args.team.role_note(),
         )?;
         Ok(agent)
     }
 
     fn install(&mut self, mut agent: Agent) {
         let (atx, mut arx) = mpsc::unbounded_channel();
-        agent.set_approver(atx);
+        agent.set_approver(atx.clone());
+        if let Some(h) = &self.team {
+            h.team.shutdown();
+        }
+        self.team = None;
+        if self.args.team.enabled() {
+            let (etx, mut erx) = mpsc::unbounded_channel::<(String, Event)>();
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                while let Some((id, e)) = erx.recv().await {
+                    if tx.send(Msg::Sub(id, e)).is_err() {
+                        break;
+                    }
+                }
+            });
+            let base = sessions_dir(&self.root).unwrap_or_else(std::env::temp_dir);
+            let name = format!(
+                "{}-team",
+                agent
+                    .session_id()
+                    .map_or_else(session::new_id, str::to_owned)
+            );
+            let policy = agent.policy().clone();
+            match self.args.team.attach(
+                &mut agent,
+                &self.root,
+                policy,
+                base.join(name),
+                Some(atx),
+                Some(etx),
+            ) {
+                Ok(h) => self.team = h,
+                Err(e) => self.error(format!("team: {e}")),
+            }
+        }
         let tx = self.tx.clone();
         tokio::spawn(async move {
             while let Some(a) = arx.recv().await {
@@ -1041,6 +1082,11 @@ impl App {
             }
             Msg::Resize => {}
             Msg::Agent(e) => self.on_agent(e),
+            Msg::Sub(id, e) => {
+                if let Some(l) = crate::common::sub_line(&id, &e) {
+                    self.info(l);
+                }
+            }
             Msg::Approval(a) => {
                 self.scroll = 0;
                 self.approval = Some(a);

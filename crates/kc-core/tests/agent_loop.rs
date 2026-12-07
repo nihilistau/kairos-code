@@ -1,6 +1,9 @@
 //! The loop end to end against a scripted OpenAI-compatible server: tool calls run (or are refused),
 //! results go back, history stays append-only, and the log records it all.
 
+mod common;
+
+use common::{answer, chunk, serve, tool_call};
 use kc_config::profile::Dialect;
 use kc_config::settings::{Mode, Settings};
 use kc_core::agent::{Agent, Config, Event, StopReason};
@@ -10,80 +13,7 @@ use kc_providers::openai::OpenAiCompat;
 use kc_providers::{Backend, ReasoningControl, Role};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
-
-fn chunk(delta: Value, finish: Option<&str>) -> String {
-    format!(
-        "data: {}\n\n",
-        json!({"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
-    )
-}
-
-fn usage(prompt: u64, cached: u64) -> String {
-    format!(
-        "data: {}\n\ndata: [DONE]\n\n",
-        json!({"choices": [], "usage": {"prompt_tokens": prompt, "completion_tokens": 10,
-            "prompt_tokens_details": {"cached_tokens": cached}},
-            "timings": {"cache_n": cached, "prompt_n": prompt - cached, "prompt_ms": 10.0,
-                "prompt_per_second": 100.0, "predicted_n": 10, "predicted_ms": 100.0,
-                "predicted_per_second": 100.0}})
-    )
-}
-
-fn tool_call(name: &str, args: Value, prompt: u64, cached: u64) -> String {
-    chunk(
-        json!({"tool_calls": [{"index": 0, "id": format!("c-{name}"), "type": "function",
-            "function": {"name": name, "arguments": args.to_string()}}]}),
-        None,
-    ) + &chunk(json!({}), Some("tool_calls"))
-        + &usage(prompt, cached)
-}
-
-fn answer(text: &str, prompt: u64, cached: u64) -> String {
-    chunk(json!({"content": text}), None) + &chunk(json!({}), Some("stop")) + &usage(prompt, cached)
-}
-
-async fn serve(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let seen2 = seen.clone();
-    tokio::spawn(async move {
-        for body in bodies {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; 65536];
-            let req = loop {
-                let n = sock.read(&mut tmp).await.unwrap();
-                buf.extend_from_slice(&tmp[..n]);
-                let text = String::from_utf8_lossy(&buf).to_string();
-                if let Some(h) = text.find("\r\n\r\n") {
-                    let len: usize = text[..h]
-                        .lines()
-                        .find_map(|l| {
-                            l.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|v| v.trim().parse().unwrap())
-                        })
-                        .unwrap_or(0);
-                    if buf.len() >= h + 4 + len {
-                        break String::from_utf8_lossy(&buf[h + 4..h + 4 + len]).to_string();
-                    }
-                }
-            };
-            seen2
-                .lock()
-                .unwrap()
-                .push(serde_json::from_str(&req).unwrap());
-            let head =
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
-            let _ = sock.write_all(format!("{head}{body}").as_bytes()).await;
-        }
-    });
-    (format!("http://{addr}"), seen)
-}
 
 fn agent(url: String, root: &std::path::Path, mode: Mode, allow: &[&str], log: RunLog) -> Agent {
     agent_sized(url, root, mode, allow, log, 32768, 1000)
@@ -540,4 +470,63 @@ async fn compaction_that_cannot_help_turns_itself_off() {
             .any(|w| w.contains("automatic compaction is off")),
         "{warnings:?}"
     );
+}
+
+#[tokio::test]
+async fn an_empty_turn_is_not_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = || chunk(json!({"reasoning_content": "thinking..."}), None) + &answer("", 900, 0);
+    let (url, seen) = serve(vec![empty(), empty(), empty(), answer("Done.", 950, 900)]).await;
+    let mut a = agent(url, dir.path(), Mode::Default, &[], RunLog::none());
+    let stop = a
+        .run("Do it.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    // Two nudges, then the third empty turn is taken as the end.
+    assert_eq!(stop, StopReason::Done);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    let last = seen[1]["messages"].as_array().unwrap().last().unwrap();
+    assert!(
+        last["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("Your last turn ended")
+    );
+}
+
+#[tokio::test]
+async fn a_repeated_call_with_the_same_result_is_pointed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    let read = || tool_call("read", json!({"path": "a.txt"}), 900, 0);
+    let (url, seen) = serve(vec![
+        read(),
+        read(),
+        tool_call(
+            "edit",
+            json!({"path": "a.txt", "old_string": "one", "new_string": "two"}),
+            900,
+            0,
+        ),
+        read(),
+        answer("Done.", 950, 900),
+    ])
+    .await;
+    let mut a = agent(url, dir.path(), Mode::AcceptEdits, &[], RunLog::none());
+    a.run("Go.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    let last = |i: usize| -> String {
+        seen[i]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(!last(1).contains("exact call"));
+    assert!(last(2).contains("exact call 2 times"), "{}", last(2));
+    // After the edit the file reads differently: no note.
+    assert!(last(4).contains("two") && !last(4).contains("exact call"));
+    assert_eq!(a.totals.repeats, 1);
 }

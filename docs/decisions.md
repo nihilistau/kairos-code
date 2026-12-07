@@ -264,3 +264,44 @@ Each milestone's PR merging to `main` is a release: the workspace version goes t
 commit is tagged `v0.0.x`, and `CHANGELOG.md` gets an entry. `0.1.0` comes at the end of the plan (M8), when the
 READMEs are written and the repos are presented. After that: minor for new capabilities, patch for fixes. Path
 dependencies between the workspace crates carry no version requirement, so a bump touches one line.
+
+## 2026-12-07 — Orchestration: subagents behind tools, the orchestrator's history stays append-only
+The orchestrator is an ordinary agent with five extra async tools: `delegate` (start a worker or reviewer with
+a brief, files in scope and a turn budget; waits for its first question or report unless `background`), `wait`,
+`reply`, `tell` and `cancel`. A question from a subagent comes back as a tool result, and the answer goes back
+through `reply`, which is a new tool call. So the orchestrator never has to splice anything into a turn already
+sent, and its prefix stays cached. Subagents run in their own tokio tasks with their own context (the brief is
+all they see) and talk back through `message_orchestrator` (question / blocker wait for the answer, progress
+doesn't). `tell` uses the subagent's steering queue, the same append-only path as typing into the TUI mid-turn.
+Every message also goes to `mail.jsonl` in a team folder next to one run log per agent. The team folder is
+`<session>-team` in the sessions directory, outside the project. Questions the orchestrator can't answer reach the
+user only through the orchestrator's own reply for now; M5 adds Kairos as the next step up.
+
+Roles are profiles: `-P` is the orchestrator's, `--worker` and `--reviewer` the subagents'. So any provider can
+drive any other. Budgets: `--worker-turns`, `--worker-minutes`, and `--max-spend` for the whole team. The spend cap
+stops every agent at its next request and refuses new subagents. Reasoning per role comes from the role's profile,
+and planning turns think. The plan in `.kc/plan.md` is asked for in the orchestrator's note, not enforced in code.
+The milestone mentions a hand-driven orchestrated baseline in test-project. There isn't one, so the comparison is
+against the Claude Code staged rows.
+
+## 2026-12-07 — One slot, taken in turns, parked between owners
+Agents on the same llama-server share a `SlotManager`: a request holds an async mutex for its length, so local
+agents take turns rather than queueing inside the server. When the slot changes hands, the outgoing agent's KV is
+saved with `POST /slots/0?action=save` and the incoming agent's is restored if it was saved before. The saves need
+`--slot-save-path` on the server. The first failed save turns parking off for the run, and agents re-prefill
+instead. After a handover with nothing to restore, the agent skips its cache check for that request, because a
+cold slot is expected there and isn't a bug. Cloud backends have no slot server and run in parallel.
+
+## 2026-12-08 — A second hidden suite for edge cases, scored apart
+75/75 turned out not to mean correct: reading the local team run's code found `ROUND(1250,-2)` returning 1250
+and a long formula crashing `get()`. `test-project/scoring/test_edge.py` (74 cases) tests what SPEC.md pins down
+but `test_hidden.py` doesn't reach: negative ROUND digits, crashes on odd powers and overflow, text-vs-number
+comparison both ways, 3,000-cell cycles and chains through ranges, CSV quoting in the CLI. Cases the spec leaves
+open are left out (a cycle through IF's unchosen branch, how `1e-7` or an empty ROUND argument behaves). It is a
+separate score (`edge_passed`, `edge_total` in `results.csv`) so the 75-test column stays comparable with every
+earlier row. Two Claude Code baseline runs pass all 74, so every case can be met.
+
+## 2026-12-08 — A finished agent's KV is dropped, not parked
+A subagent that has finished will never use the slot again. Saving its KV on the next handover cost 10 s and a
+3 GB file in the first parked run. The team now retires an agent when its task ends, and the next handover skips
+the save (counted as `dropped`).

@@ -100,6 +100,7 @@ impl Tool for Shell {
         });
         let mut cmd = kind.command(line);
         cmd.current_dir(&ctx.root)
+            .env("NO_COLOR", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -160,7 +161,7 @@ impl Tool for Shell {
             }
         }
         let out = String::from_utf8_lossy(&buf.lock().expect("output lock")).replace("\r\n", "\n");
-        let out = crate::clip(out.trim_end(), MAX_OUTPUT);
+        let out = crate::clip(strip_ansi(&out).trim_end(), MAX_OUTPUT);
         let secs = start.elapsed().as_secs_f64();
         Ok(match status {
             None => format!("{out}\n[killed after {}s timeout]", timeout.as_secs()),
@@ -179,9 +180,53 @@ impl Tool for Shell {
     }
 }
 
+/// Removes terminal escape sequences (colours, highlighting): to a model they are noise.
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            // CSI: parameters and intermediates, then one final byte in @..~
+            Some('[') => {
+                for n in chars.by_ref() {
+                    if ('@'..='~').contains(&n) {
+                        break;
+                    }
+                }
+            }
+            // OSC: up to BEL or ESC \
+            Some(']') => {
+                while let Some(n) = chars.next() {
+                    if n == '\u{7}' {
+                        break;
+                    }
+                    if n == '\u{1b}' {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_codes_are_stripped() {
+        assert_eq!(
+            strip_ansi("> a.rs:1:\u{1b}[7mpub fn x\u{1b}[0m() {\u{1b}[0m\n\u{1b}]0;title\u{7}ok"),
+            "> a.rs:1:pub fn x() {\nok"
+        );
+    }
 
     fn ctx() -> Ctx {
         Ctx::new(std::env::temp_dir())

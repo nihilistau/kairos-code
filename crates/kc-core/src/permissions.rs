@@ -30,6 +30,7 @@ impl Decision {
     }
 }
 
+#[derive(Clone)]
 pub struct Policy {
     pub settings: Settings,
     pub root: PathBuf,
@@ -226,6 +227,8 @@ pub fn split_command(line: &str) -> Vec<String> {
                 quote = Some(c);
                 cur.push(c);
             }
+            // `2>&1`, `>&2`: a redirection, not a new command.
+            None if c == '&' && i > 0 && chars[i - 1] == '>' => cur.push(c),
             None if c == ';' || c == '\n' || c == '|' || c == '&' => {
                 if (c == '|' || c == '&') && chars.get(i + 1) == Some(&c) {
                     i += 1;
@@ -410,6 +413,10 @@ mod tests {
         assert_eq!(
             split_command("echo \"x;y\" && z"),
             vec!["echo \"x;y\"", "z"]
+        );
+        assert_eq!(
+            split_command("cargo test 2>&1 | Select-Object -Last 5 & b"),
+            vec!["cargo test 2>&1", "Select-Object -Last 5", "b"]
         );
         let s = suggest_rule(
             tool("shell").as_ref(),

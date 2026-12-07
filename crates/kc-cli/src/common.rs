@@ -200,3 +200,160 @@ impl Printer {
         }
     }
 }
+
+/// Orchestration flags, shared by `kc run`, `kc eval` and the TUI.
+#[derive(clap::Args, Clone, Default)]
+pub struct TeamArgs {
+    /// Profile for worker subagents. Turns orchestration on: the main agent becomes the orchestrator and gets
+    /// delegate / wait / reply / cancel.
+    #[arg(long)]
+    pub worker: Option<String>,
+    /// Profile for reviewer subagents (default: the worker's).
+    #[arg(long)]
+    pub reviewer: Option<String>,
+    /// Model requests per subagent.
+    #[arg(long, default_value_t = 80)]
+    pub worker_turns: u32,
+    /// Wall-clock limit per subagent, in minutes.
+    #[arg(long)]
+    pub worker_minutes: Option<u64>,
+    /// Dollars the whole team may spend on cloud models; at the cap agents stop and no new subagents start.
+    #[arg(long)]
+    pub max_spend: Option<f64>,
+    /// Don't park subagents' KV with llama-server slot save/restore (they re-prefill instead).
+    #[arg(long)]
+    pub no_park: bool,
+}
+
+/// A team attached to an orchestrator agent.
+pub struct TeamHandle {
+    pub team: std::sync::Arc<kc_core::team::Team>,
+    pub slots: std::sync::Arc<kc_core::slots::SlotRegistry>,
+    pub spend: std::sync::Arc<kc_core::agent::Spend>,
+}
+
+impl TeamHandle {
+    /// One line for the end of a run: subagents, their tokens, spend and slot swaps.
+    pub async fn summary(&self) -> String {
+        let done = self.team.finished.lock().expect("finished lock").clone();
+        let out: u64 = done.iter().map(|(_, _, t)| t.completion_tokens).sum();
+        let reqs: u32 = done.iter().map(|(_, _, t)| t.requests).sum();
+        let mut s = format!(
+            "team: {} subagents ({} requests, {} output tokens) | spend ${:.4}",
+            done.len(),
+            reqs,
+            out,
+            self.spend.used()
+        );
+        for m in self.slots.all() {
+            let st = m.stats().await;
+            s.push_str(&format!(
+                " | slot {}: {} handovers, {} saves ({:.0} ms), {} restores ({:.0} ms), {} dropped{}",
+                m.server,
+                st.handovers,
+                st.saves,
+                st.save_ms,
+                st.restores,
+                st.restore_ms,
+                st.skipped,
+                if m.parking().await {
+                    ""
+                } else {
+                    ", parking off"
+                }
+            ));
+        }
+        s
+    }
+}
+
+impl TeamArgs {
+    pub fn enabled(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    pub fn role_note(&self) -> Option<String> {
+        self.enabled()
+            .then(|| kc_core::team::ORCHESTRATOR_NOTE.to_owned())
+    }
+
+    /// Makes `agent` the orchestrator of a new team whose files go in `dir`. None when orchestration is off.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach(
+        &self,
+        agent: &mut kc_core::agent::Agent,
+        root: &std::path::Path,
+        policy: kc_core::permissions::Policy,
+        dir: std::path::PathBuf,
+        approver: Option<tokio::sync::mpsc::UnboundedSender<kc_core::agent::Approval>>,
+        events: Option<tokio::sync::mpsc::UnboundedSender<(String, Event)>>,
+    ) -> Result<Option<TeamHandle>, Box<dyn std::error::Error>> {
+        use kc_core::team::{RoleSpec, Team, TeamConfig};
+        use std::sync::Arc;
+        let Some(worker) = &self.worker else {
+            return Ok(None);
+        };
+        let spec = |name: &str| -> Result<RoleSpec, Box<dyn std::error::Error>> {
+            Ok(RoleSpec {
+                profile: Profile::load(&profile::find(name)?)?,
+                max_turns: self.worker_turns,
+                max_total_tokens: None,
+                wall: self
+                    .worker_minutes
+                    .map(|m| std::time::Duration::from_secs(m * 60)),
+            })
+        };
+        let mut roles = std::collections::HashMap::new();
+        roles.insert("worker".to_owned(), spec(worker)?);
+        if let Some(r) = &self.reviewer {
+            roles.insert("reviewer".to_owned(), spec(r)?);
+        }
+        let tag = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "team".into());
+        let slots = Arc::new(kc_core::slots::SlotRegistry::new(&tag, !self.no_park));
+        let spend = Arc::new(kc_core::agent::Spend {
+            cap: self.max_spend,
+            ..Default::default()
+        });
+        let team = Team::new(TeamConfig {
+            root: root.to_path_buf(),
+            roles,
+            policy,
+            dir,
+            spend: spend.clone(),
+            slots: slots.clone(),
+            approver,
+            instructions: agent.config().instructions.clone(),
+            events,
+            compact_at: agent.config().compact_at,
+        })?;
+        agent.id = "orchestrator".into();
+        agent.set_spend(spend.clone());
+        if let Some(m) = slots.for_backend(agent.backend()) {
+            agent.set_slots(m);
+        }
+        for t in team.tools() {
+            agent.add_async_tool(t);
+        }
+        Ok(Some(TeamHandle { team, slots, spend }))
+    }
+}
+
+/// One dim line per subagent event worth seeing: its tool calls, refusals, warnings and turn stats.
+pub fn sub_line(id: &str, e: &Event) -> Option<String> {
+    Some(match e {
+        Event::ToolStart { name, summary, .. } => format!("[{id}] > {name}: {summary}"),
+        Event::ToolEnd {
+            ok: false, preview, ..
+        } => format!("[{id}]   x {}", preview.lines().next().unwrap_or_default()),
+        Event::Refused { name, reason } => format!("[{id}] > {name}: refused ({reason})"),
+        Event::Warning(w) => format!("[{id}] warning: {w}"),
+        Event::Compacted { before, after, .. } => {
+            format!("[{id}] compacted ~{before} -> ~{after} tokens")
+        }
+        Event::TurnEnd { turn, completion } => format!("[{id}] {}", turn_line(*turn, completion)),
+        _ => return None,
+    })
+}

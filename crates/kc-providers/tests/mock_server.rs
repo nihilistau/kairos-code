@@ -163,3 +163,37 @@ async fn cancel_stops_the_stream() {
         .unwrap();
     assert_eq!(c.finish, FinishReason::Cancelled);
 }
+
+#[tokio::test]
+async fn a_backend_that_caps_reasoning_still_gets_a_backstop() {
+    let stream = fixture("llama_thinking_budget.sse");
+    let (url, seen) = serve(vec![stream.clone(), stream], true).await;
+    let b = Backend::OpenAi(OpenAiCompat {
+        http: reqwest::Client::new(),
+        base_url: url,
+        model: "m".into(),
+        dialect: Dialect::Openrouter,
+        key: None,
+    });
+    let req = ChatRequest {
+        messages: vec![Message::user("Is 91 prime?")],
+        reasoning: ReasoningControl {
+            enabled: true,
+            budget: Some(8),
+        },
+        ..Default::default()
+    };
+    let c = b
+        .chat(&req, &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(c.reasoning_capped);
+    let words = c.message.reasoning.unwrap().split_whitespace().count();
+    assert!(
+        (5..=14).contains(&words),
+        "cut near 1.5x the budget (12 chunks): {words}"
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0]["reasoning"], serde_json::json!({"max_tokens": 8}));
+    assert_eq!(seen[1]["reasoning"], serde_json::json!({"enabled": false}));
+}
