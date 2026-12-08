@@ -10,6 +10,8 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 ## Unreleased
 - Engine track E1: Qwen4-35B-A3B runs in kairos-code-engine (`tools/qwen4`, CPU reference and CUDA decoder),
   matching llama.cpp's logits within its own CPU/GPU spread; decode 32.7 tok/s on the RTX 2060.
+- Engine track E2, part 1: device-side expert cache, CUDA graphs and dp4a bring decode to 35-37 tok/s;
+  `qwen4 serve` is an OpenAI-compatible server, and the new built-in profile `qwen4-35b-engine` points kc at it.
 
 ## 0.1.0 — 2026-12-08 — First cut
 - `README.md`: what kc is, the eval numbers, install, profiles and keys, commands, permissions, layout.
