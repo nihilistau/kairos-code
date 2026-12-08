@@ -561,3 +561,39 @@
   These are within routing noise. P and V are rounded to f16, as in llama.cpp's flash attention.
 - Next in E2: the Anthropic `/v1/messages` endpoint, constrained (JSON-schema) output, slot
   save/restore, failing cleanly when VRAM runs out, and a benchmark against llama.cpp.
+
+## 2026-12-08 — Engine track E2 part 6: server features, memory limits, benchmark
+
+- **Anthropic Messages API:** `/v1/messages` (streaming or not) and `/v1/messages/count_tokens`. A request is
+  translated onto the chat path (system, tool_use/tool_result, thinking with a budget, stop_sequences); the
+  output comes back as thinking/text/tool_use blocks and Anthropic's stream events. Tested live with a tool
+  round trip and with streaming plus thinking and a stop sequence.
+- **Stop strings** on both endpoints.
+- **Fix:** a second request after a decode crashed the engine thread (`cuStreamWaitEvent` on an event
+  last recorded inside the decode graph's capture, in the post-prefill expert warming). The KL and bench
+  runs never decode before a prefill, so they missed it.
+- **JSON-schema output:** `response_format`, llama-server's `json_schema` and Anthropic's `output_format`.
+  Each sampled token is checked against a schema prefix checker. When the check fails, the token is drawn
+  again from the masked logits. Decode under a schema ran 20–33 tok/s, against 28.7 unconstrained. Two
+  problems seen live and fixed:
+  - the model padded with tabs and blank lines, so whitespace is limited;
+  - a masked re-draw split a UTF-8 character, so strings must be whole UTF-8.
+- **Slot save/restore:** `/slots/0?action=save|restore|erase` with `--slot-save-path`. After a restart,
+  a 723-token conversation restored in 0.12 s (86 MB), and its next turn ran 5 prompt tokens instead of
+  728 (0.66 s against 2.8 s), with the same greedy output.
+- **VRAM overflow:** a context that does not fit now stops with an error before allocating it. The error
+  gives the sizes, the largest context that fits (about 300k tokens with f16 KV on 12 GB) and the `--kv`
+  setting that helps. Before, it was a `cuMemAlloc` panic. A page-lock failure is an error too. No
+  silent spill to system memory was seen: WDDM allocations fail.
+- **Against llama.cpp**, with its bench workloads (`bench/bench.py`):
+
+  | Context, KV | Decode, warm | First request | Prefill 4k |
+  |---|---|---|---|
+  | 32k, q8 | 39.2 tok/s (target 37.3) | 36.4 (33.6) | 368 tok/s (359) |
+  | 128k, q8 | 34.2 (35.6) | 33.2 (31.5) | 353 (296) |
+  | 256k, q4 | 32.3 (34.3) | 29.9 (29.3) | 355 (306) |
+
+  Seven of nine targets are beaten. The two that are not, warm decode at 128k and 256k, are bound by
+  expert-cache misses.
+- E2 is done. Next is E3 (build profiles, PLE I/O modes, auto-tune). Then E4: the long-context decode gap,
+  starting with the expert-cache policy (frequency-aware eviction, prefetch from the router logits).

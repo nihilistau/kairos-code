@@ -521,3 +521,26 @@ the swap stays a fixed pair of copies with no allocation. The cost is that the c
 capacity. Slots are shared out in proportion to each class's layers, since every layer routes the same
 number of experts per token. Hit rates came out higher anyway, because there are 17–19% more slots.
 
+
+## 2026-12-08 — Constrained output: sample, then check
+
+JSON-schema output works on text, not on a compiled grammar. A recursive-descent checker answers two
+questions for any text: is it a prefix of a document that matches the schema, and is it already one? The
+sampler draws a token from the unconstrained distribution and keeps it if the checker accepts the text
+with it. If not, the pick is made again from the logits with every rejected token masked. This gives
+exactly the masked distribution: an allowed token is reached by the first draw, or by the second after a
+rejection, and the two paths add up to p/A. When the model already writes valid JSON it costs one check
+a token. The masked draw only checks the 4096 likeliest tokens, since the sampler's top-k keeps fewer.
+Re-parsing from the start each time is O(length) a check, which is negligible at the sizes asked for; an
+incremental parser state can replace it if long outputs need it. llama.cpp compiles schemas to GBNF and
+runs a grammar stack. That is more general, but much more code for what the harness asks: tool
+arguments and JSON replies.
+
+## 2026-12-08 — Slot files hold what the prompt cache keeps
+
+`/slots` saves the state the server already keeps between requests: the tokens of the last prompt, the
+recurrent state (DeltaNet conv/SSM, PLE, indexer ring) at that point, and the KV rows and pooled index
+keys of those tokens. It does not save the generated tail, because the cache is rebuilt from the prompt
+and the next request starts by matching it. KV cells are append-only, so only the first n rows are
+written. The file carries the model's shape and KV type, and a restore reads the whole file before
+writing to the device, so a bad or short file leaves the server as it was.
