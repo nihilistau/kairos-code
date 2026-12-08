@@ -78,7 +78,7 @@ struct AskArgs {
         short = 'P',
         short_alias = 'p',
         long,
-        default_value = "qwen4-35b-local",
+        default_value = profile::DEFAULT,
         env = "KC_PROFILE"
     )]
     profile: String,

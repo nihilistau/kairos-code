@@ -667,3 +667,43 @@
   issue in the engine README.
 - Next in E4: find the prefill race, then `kc eval` against llama-server. Expert prefetch from the
   router logits is the remaining decode idea; at 128k about 12 misses per token remain.
+
+## 2026-12-09 — Engine track E4 done: `kc eval` against the engine; E5: the engine is the default
+
+- `kc eval`, staged arm, engine at 128k q8 with KV lending (`qwen4-35b-engine`):
+  - First run: **71/75** in 5995 s. All four steps hit the turn limit, with 91 repeated tool calls;
+    late in step 4, one identical `python -c` call ran 73 times at ~90k tokens of history.
+    llama-server's runs since repeat logging was added had none.
+  - A recall check at 79k tokens found long-range attention sound. A fact at the start of the prompt
+    came back correctly with lending, without it (`QWEN4_NO_LEND`), with f32 attention, and with the
+    fix below. A 400-token greedy reply matched exactly between the fixed build and the run without
+    lending; the unfixed build with lending went its own way.
+  - The prefill-determinism session (engine PR #12) found the cause of the run-to-run variation:
+    `movmatrix.trans` in `attn_prefill_tc` gave wrong values on the RTX 2060. In each launch, one V
+    value of one tile was wrong (7–50 outputs per launch, off by up to 2.8×), not rounding noise, and a
+    90k prefill has many launches. A two-shuffle transpose fixes it at no cost (4k prefill 9.9 s either
+    way). A rarer variation, from host-to-device copies during compute, remains:
+    `QWEN4_SERIAL_STAGING=1` removes it at about 14% of prefill speed, so it is off by default.
+  - Rerun with the fix: **74/75** (edge cases 72/74), 1 repeated call, 5168 s.
+
+  | Run | Score | Edge | Wall | Requests | Generated | Decode | Uncached prompt |
+  |---|---|---|---|---|---|---|---|
+  | llama-server 128k (12-07 05:18) | 73/75 | 73/74 | 4519 s | 59 | 82k | 19.0 tok/s | 18k in 168 s |
+  | llama-server 128k (12-07 15:39) | 74/75 | 68/74 | 3958 s | 108 | 64k | 19.1 tok/s | 61k in 554 s |
+  | engine, before the fix | 71/75 | 66/74 | 5995 s | 241 | 100k | 20.4 tok/s | 196k in 1012 s |
+  | engine, with the fix | 74/75 | 72/74 | 5168 s | 133 | 90k | 20.8 tok/s | 179k in 795 s |
+
+  The engine is faster per token in decode and in prefill. Wall time is longer because this run
+  generated more and prefilled more uncached tokens (one compaction, then re-reads). Those are the
+  model's own choices at temperature 0.6, which vary from run to run as much as the llama-server rows
+  do.
+- E5: `qwen4-35b-engine` is now the default profile (`profile::DEFAULT`, used by every command and by
+  `kc profiles`), at 128k context. `qwen4-35b-local` (llama-server) is the fallback. README and
+  `docs/profiles.md` updated.
+- Porting upstream: of this track's work, KV-tail lending is the piece that fits kairos-engine (its
+  Gemma global layers keep long KV caches, and it has an expert arena). The transpose fix applies only
+  if its prefill uses `movmatrix`. Both go through the private shannon-prime-kairos repo, whose
+  exports overwrite kairos-engine, so that is the owner's call and has not been started.
+- Next: the engine track is done. Remaining ideas: expert prefetch from the router logits (about 12
+  misses per token at 128k), and the copy-during-compute variation if it shows up anywhere that
+  matters.

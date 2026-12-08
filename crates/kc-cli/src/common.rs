@@ -122,7 +122,7 @@ pub struct ModelArgs {
     #[arg(
         short = 'P',
         long,
-        default_value = "qwen4-35b-local",
+        default_value = profile::DEFAULT,
         env = "KC_PROFILE"
     )]
     pub profile: String,

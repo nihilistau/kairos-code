@@ -1,13 +1,14 @@
 # Local Qwen4-35B-A3B on kairos-code-engine's own server (tools/qwen4 in the engine repo):
-#   qwen4 serve --model <trunk.gguf> --ple <ple.gguf> --ram-experts --ctx 32768 --port 8090
+#   qwen4 serve --model <trunk.gguf> --ple <ple.gguf> --ram-experts --ctx 131072 --kv q8 --port 8090
+# or with a tuned profile: qwen4 serve --model <trunk.gguf> --ple <ple.gguf> --profile <trunk>.profile.json
 # It speaks llama-server's dialect (reasoning_content, enable_thinking, thinking_budget_tokens, timings).
 name = "qwen4-35b-engine"
 backend = "openai-compat"
 base_url = "http://127.0.0.1:8090"
 model = "qwen4-35b"
-context = 32768
+context = 131072
 quirks = [
-  "Prefill runs one token at a time for now (~20-30 tok/s), so long prompts are slow until batched prefill lands.",
+  "MTP speculative decoding is not implemented; it was slower than plain decode on the RTX 2060 anyway.",
 ]
 
 [reasoning]

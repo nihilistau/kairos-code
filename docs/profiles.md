@@ -2,7 +2,7 @@
 
 A profile is one TOML file that tells kc how to reach one model: the server, the model name, the context window,
 where the API key comes from, and the sampler and reasoning settings. Every command takes `-P <name>` (or
-`--profile`); with none, kc uses `$KC_PROFILE`, else `qwen4-35b-local`. `kc profiles` lists every profile kc can
+`--profile`); with none, kc uses `$KC_PROFILE`, else `qwen4-35b-engine`. `kc profiles` lists every profile kc can
 see, where each one comes from, and whether its key is there; `kc profiles --json` gives the same as one JSON
 array (the key only as `found`, `missing` or `not needed`).
 
@@ -68,7 +68,8 @@ max_tokens = 32000
 
 | Profile | Model | Notes |
 |---|---|---|
-| `qwen4-35b-local` | Qwen4-35B-A3B on llama-server at 127.0.0.1:8080 | The default. Launch lines and measurements in `docs/model-notes.md`. |
+| `qwen4-35b-engine` | Qwen4-35B-A3B on kairos-code-engine's `qwen4 serve` at 127.0.0.1:8090 | The default. 128k context; launch line in the profile and the engine's `tools/qwen4/README.md`. |
+| `qwen4-35b-local` | Qwen4-35B-A3B on llama-server at 127.0.0.1:8080 | The fallback. Launch lines and measurements in `docs/model-notes.md`. |
 | `qwen4-35b-local-anthropic` | The same server through its Anthropic Messages endpoint | |
 | `openrouter-qwen4-35b-a3b` | qwen/qwen4-35b-a3b on OpenRouter | Reads images. |
 | `openrouter-deepseek-v4.1-flash` | deepseek/deepseek-v4.1-flash on OpenRouter | Reads images. |
