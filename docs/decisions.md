@@ -457,3 +457,18 @@ pointing the submodule elsewhere), which is the owner's call. After copying, del
 llama-server's `timings`, which is what `bench.ps1` recorded, and sp-daemon's `TURN-PHASE` log lines (prefill
 tokens and milliseconds, decode tokens and tok/s), since its `/v1/chat` stream carries no counts. Client-side
 timing would add HTTP and SSE overhead to one side's numbers and not the other's in the same way.
+
+## 2026-12-08 — Qwen4 runs in its own Rust runtime, not the engine's core
+The fork's Qwen3.6 lane lives in the private math core and serves at about 6 tok/s through CPU-orchestrated GPU
+calls. Its fast path is Gemma4-only, and its kernels can't be built from a public clone (see the decision above).
+Qwen4 adds hyper-connections, QSA and the PLE block on top of Qwen3.6. So `tools/qwen4` reads the GGUF
+directly and owns its kernels (one `.cu` file, PTX from `build.rs`, driver API with `raw-dylib` imports, so no
+toolkit is needed at run time). It depends on nothing private and is checked against llama.cpp, which is the
+only other implementation. Pieces of the engine (the expert-cache policy, the daemon's serving code) can move
+across as E2–E4 need them.
+
+## 2026-12-08 — The correctness bar for E1 is llama.cpp's own CPU/GPU spread
+llama.cpp's CPU build differs from its CUDA build by mean KL 0.026 on the same text. So "matches llama.cpp"
+means a KL of that size against the CUDA build, not bit-exactness, which no other backend has either. Both the
+CPU reference and the CUDA decoder land there (0.028, 0.027), and the per-tensor traces show no structural
+difference.
