@@ -499,3 +499,14 @@ living in RAM. Decode refills the slots on demand, so it loses only about 50 slo
 copy-engine copies, not a copy kernel, because a kernel took SMs from the attention half it was meant to
 overlap.
 
+## 2026-12-08 — Prefill products on the tensor cores, int8 against int8
+
+The prefill matrix products use `mma.sync` m8n8k16 on int8, the instruction Turing (sm_75) has, rather
+than dequantising to f16 for the f16 tensor cores. The activations are already quantised to int8 in blocks
+of 32 for the dp4a path, and every weight format here dequantises to small integers with one scale (and
+for K-quants one min) per 32 values, so a 32-value block is two mmas and one float multiply-add per
+output. Inside a block each lane feeds the same 8 consecutive bytes of weights and activations to both
+mmas: the mma's k order is free as long as both operands agree, which makes every fragment one 64-bit
+shared-memory load with no shuffling. The K-quant min term needs the sum of each activation block, taken
+once per tile with dp4a.
+

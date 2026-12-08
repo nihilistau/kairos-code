@@ -477,3 +477,29 @@
 - Next: a tensor-core (mma) int8 GEMM for prefill, split-K attention decode, then device QSA in the
   decode graph.
 
+## 2026-12-08 — Engine E2, part 3: prefill on the tensor cores
+
+- Int8 `mma.sync` m8n8k16 kernels for the prefill products. On random Q8_0 weights at 256 tokens: about
+  10 TOPS against 1.5 for dp4a, with results matching to 1e-6 relative.
+- A 2048-token prompt, step by step (seconds): 15.0 at the start; tensor cores for Q8_0 10.1; for the
+  experts (Q4_K, Q5_K, IQ4_XS) 7.8; staging ring 7.1; expert grouping on the GPU 6.9; parallel PLE reads
+  6.2; positioned PLE reads 5.9. That is 347 tok/s, against llama.cpp's 359.
+- Profiles found the idle time:
+  - First, ~78 ms waits per layer for expert copies (12.4 GB at 6.1 GB/s per 2048 tokens). A ring lets
+    the next layer's copies overlap the current one.
+  - Then ~236 ms per chunk reading PLE rows: 4096 rows of 80 bytes, each a page fault on the 12.8 GB
+    mapping, about 40 µs even when cached. Positioned reads fixed that.
+  - What remains: 4.5 s of kernels (expert products 2.2 s, dense 0.8 s, attention 0.8 s).
+- Against llama.cpp:
+  - 5 × 128 tokens: KL 0.0222, top-1 94.0%.
+  - One 4096-token chunk: KL 0.0208, PPL 5.2271 (llama.cpp 5.2295), top-1 93.1%.
+  - Determinism: 19 of 20 repeated 4k runs gave results bit-identical to a prefill with no staging. The
+    one outlier (PPL 5.2253) was an early ring build and did not recur; the same flakiness was seen
+    before a restart in part 2.
+- Decode after an 11-token prompt: 27.4 tok/s, up from 26.4. Each token's PLE rows are now cheaper.
+- Through `qwen4 serve`, a 714-token prompt prefilled at 202 tok/s.
+- Next:
+  - split-K attention decode (decode falls to ~16 tok/s at 2k);
+  - device QSA in the decode graph;
+  - then KV quantisation and long context.
+
