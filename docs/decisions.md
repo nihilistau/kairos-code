@@ -544,3 +544,26 @@ keys of those tokens. It does not save the generated tail, because the cache is 
 and the next request starts by matching it. KV cells are append-only, so only the first n rows are
 written. The file carries the model's shape and KV type, and a restore reads the whole file before
 writing to the device, so a bad or short file leaves the server as it was.
+
+## 2026-12-08 — PLE reads: modes, and tune measures them end to end
+
+PLE rows can now be read four ways (`--ple-mode`): positioned reads through 16 handles (the default),
+unbuffered direct reads, copies from the mapping, or a full copy in RAM. The earlier choice of
+positioned reads over the mapping was measured when the mapping was read one row at a time in a
+single thread. With parallel copies, a micro-benchmark of random rows now ranks the mapping ahead (7
+against 19 ms for 4096 rows). End to end on the same forced tokens, read still wins decode: 24.7
+tok/s, against 24.2 for mmap, 24.4 for direct and 23.3 for RAM (the 12 GB copy squeezes memory that
+the page-locked experts also need). PLE is about 0.1 ms of a 28 ms decode step, so these differences
+come from side effects, not from the reads themselves. `qwen4 tune` therefore times the modes by
+decoding. It keeps read unless another mode's slower pass beats read's faster one: one read pass gave
+46.8 and the next 41.7 tok/s, so a 1% threshold picked noise.
+
+## 2026-12-08 — Run profiles are chosen by building, not by formula
+
+`qwen4 tune` decides each preset's KV type and expert placement by building the model with those
+settings (q8 then q4, page-locked experts then file reads) and keeping the first that starts. The
+binding limits are the driver's page-locked memory cap and the WDDM allocator, and neither can be
+predicted from free-memory figures. The VRAM estimate (`fit`) only makes an impossible setting fail
+in milliseconds instead of after the weights load. f16 KV is never picked, because q8 measured no KL
+cost at 4k and leaves more VRAM for expert slots. Ultra (256k) now starts with q8, which it could not
+do before expert slots were split by size class.

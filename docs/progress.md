@@ -597,3 +597,35 @@
   expert-cache misses.
 - E2 is done. Next is E3 (build profiles, PLE I/O modes, auto-tune). Then E4: the long-context decode gap,
   starting with the expert-cache policy (frequency-aware eviction, prefetch from the router logits).
+
+## 2026-12-08 — Engine track E3: run profiles, tune, PLE read modes
+
+- `qwen4 tune` writes `<trunk>.profile.json`, with presets compact (32k), balanced (128k, the default)
+  and ultra (256k). Each preset is built to choose its KV type and expert placement, and the PLE modes
+  are timed end to end. On this machine, in 2 minutes:
+
+  | preset | KV | expert slots | decode on random tokens |
+  |---|---|---|---|
+  | compact | q8 | 4021 | 43.5 tok/s |
+  | balanced | q8 | 3361 | 27.3 |
+  | ultra | q8 | 2466 | 24.4 |
+
+  Every preset page-locks the experts in RAM and uses PLE read. Random tokens are the hard case for
+  both caches, so these numbers sit below the bench text's.
+- `serve`/`--gpu` take `--profile [--preset]`, and flags override it (`--no-ram-experts` is new).
+  Tested: the default, a preset switch, flag overrides, and an unknown preset (a clean error).
+- `--ple-mode read|direct|mmap|ram` and `--bench-ple`. End to end on the Optane:
+  - prefill at 4096 tokens: read 9.0–9.3 s, mmap 9.2–9.6 s, direct 10.3–10.7 s, ram 9.1 s;
+  - decode: read 24.7 tok/s, mmap 24.2, direct 24.4, ram 23.3.
+
+  Read stays the default.
+- The CUDA context is destroyed with the model, so tune can build several models in one process.
+- Deferred, with reasons:
+  - **Per-tensor quant choices at build time.** These need a GGUF requantiser; the engine reads the
+    file as published.
+  - **PLE prefetch.** PLE reads are about 0.3 s of a 9 s prefill at 4k, and decode cannot know the
+    next token's rows before sampling. Overlapping them with layer 0 would save at most ~2%, so it waits
+    for E4's profiling.
+- Next is E4: close the long-context decode gap (128k: 34.2 against 35.6 tok/s; 256k: 32.3 against
+  34.3). It is bound by expert-cache misses, so the cache policy comes first: frequency-aware eviction,
+  and prefetch from the router logits.
