@@ -517,3 +517,31 @@
   - KV quantisation, which frees VRAM for cache slots (the 32k-cell KV is ~640 MB in f16);
   - then long context.
 
+## 2026-12-08 — Engine E2, part 4: KV quantisation, long context, expert size classes
+
+- `--kv q8|q4`: int8 or 4-bit values with an f16 scale per 32. One 4096-token chunk against llama.cpp:
+  f16 KL 0.0208, q8 0.0210, q4 0.0336 (top-1 93.1, 93.1, 91.5%).
+- Expert size classes, with slots and host spots per class:
+  - 8k: 3553 → 4164 slots.
+  - 32k f16: 3239 → 3861 slots.
+  - 32k q8: 3374 → 4022 slots.
+- Decode on the same 256 tokens (`--force`), after a short chat prompt, against llama.cpp's targets:
+  - 32k f16: 32.0 → 34.4 tok/s.
+  - 32k q8: 34.8 tok/s (target 37.3).
+  - 128k q8: 32.3 tok/s (target 35.6). It did not start before.
+  - 256k q4: 31.4 tok/s (target 34.3). It did not start before.
+- The QSA indexer's raw keys are now a 2112-position ring; it is part of the saved server state.
+- PLE reads go through 16 file handles: Windows serialises reads on a synchronous handle, so the
+  parallel reads had been sequential. 4096 rows: ~150 ms → ~20 ms.
+- Prefill:
+  - 2048 tokens: 5.6 s.
+  - 4096 tokens (llama.cpp's own KL tokens): 12.5–13.0 s, about 320 tok/s against 359. Attention is
+    4.8 s of that, 0.8 s at 2k.
+  - Tried one block per (KV head, token) serving all 8 query heads. It matched the old kernel to 1e-7
+    but was slower (15.6 s), so it was dropped.
+  - The next step is tensor-core attention over a tile of tokens.
+- A 1e-7 rounding difference moved the KL against llama.cpp from 0.0222 to 0.0257 (5 × 128),
+  presumably by tipping near-tied expert choices. KL differences under ~0.004 are noise.
+- `--force` decodes a given token list. Before it, A/B decode numbers compared different text: greedy
+  outputs diverge after a few tokens whenever the arithmetic changes.
+

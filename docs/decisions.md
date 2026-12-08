@@ -510,3 +510,14 @@ mmas: the mma's k order is free as long as both operands agree, which makes ever
 shared-memory load with no shuffling. The K-quant min term needs the sum of each activation block, taken
 once per tile with dp4a.
 
+## 2026-12-08 — The expert cache is partitioned by expert size
+
+Qwen4's routed experts come in three sizes (IQ4_XS, Q4_K and Q5_K layers; 1.67 to 2.16 MB). Every VRAM
+slot and page-locked host spot used to be as large as the largest, which wasted about 16% of both. That
+waste was what kept 128k and 256k contexts from starting: the experts outside VRAM needed more
+page-locked memory than Windows allows. Now each size class has its own slots and spots, at its size.
+A miss evicts only a slot of its own class, so the victim always fits the spot the newcomer leaves, and
+the swap stays a fixed pair of copies with no allocation. The cost is that the classes no longer share
+capacity. Slots are shared out in proportion to each class's layers, since every layer routes the same
+number of experts per token. Hit rates came out higher anyway, because there are 17–19% more slots.
+
