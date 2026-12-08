@@ -498,8 +498,19 @@
     before a restart in part 2.
 - Decode after an 11-token prompt: 27.4 tok/s, up from 26.4. Each token's PLE rows are now cheaper.
 - Through `qwen4 serve`, a 714-token prompt prefilled at 202 tok/s.
+- Split decode attention (16 blocks per head, merged by online softmax) and QSA selection on the device,
+  so the decode graph stays on past 2k cells. Decoder KL at 4k: 0.0200, against 0.0203 before.
+  - After a 1500-token prompt: 24.5 → 28.7 tok/s.
+  - On a chat prompt: 32.6 against 30.2 tok/s. Greedy outputs diverge after ten tokens (the summation
+    order changed), so the miss counts differ too.
+  - After a 2048-token prompt: 17.4 → 17.9 tok/s only.
+- The assumption in part 1 was wrong. Long-context decode is slow because of expert-cache misses, not
+  attention: 64 tokens after a 2048-token prompt spent 2.2 s of 3.7 s in `expert_swap` (82% hits, ~45
+  misses per token) and 0.09 s in attention. A batched prefill also leaves the cache colder than a
+  token-by-token one (82% against 86% hits at 2k; 92% against 96% at 1.5k), because the arena's slots
+  are emptied.
 - Next:
-  - split-K attention decode (decode falls to ~16 tok/s at 2k);
-  - device QSA in the decode graph;
-  - then KV quantisation and long context.
+  - warm the expert cache after a batched prefill;
+  - KV quantisation, which frees VRAM for cache slots (the 32k-cell KV is ~640 MB in f16);
+  - then long context.
 
