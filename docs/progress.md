@@ -650,8 +650,14 @@
   | 128k, q8 | 35.4 (35.6), was 34.2 | 34.5 (31.5) | 361 (296) |
   | 256k, q4 | 36.3 (34.3), was 32.3 | 33.3 (29.3) | 364 (306) |
 
-  Two repeat runs on the 128k server gave 36.8 and 36.6 warm. 128k warm decode is at parity, not
-  ahead.
+  Runs vary by about ±1.5 tok/s. Four fresh 128k servers gave 35.4, 36.9, 36.5 and 35.7 warm (mean
+  36.1 against llama.cpp's single 35.6) and a mean of 34.6 on the first request. 128k is ahead on
+  average, but within the noise.
+- Tried and dropped:
+  - LFU with dynamic aging in place of LRU: 19.7 misses per token against 16.2 (4k prompt, 512
+    tokens, 128k q8);
+  - a 256 MiB VRAM margin instead of 512: 148 more slots, no speedup clear of the noise, and at 128
+    MiB decode got slower (WDDM pressure, likely).
 - Found while testing: **batched prefill with tensor-core attention is not deterministic.** The same
   4096-token prompt gives top probability 0.857–0.875 across runs; with `QWEN4_NO_TC_ATTN` it is 0.825
   every time. Mean KL against llama.cpp at 4k: 0.0209–0.0211 against 0.0208, so quality barely moves.
@@ -659,5 +665,5 @@
   the staging copies are synchronous. At 4096 tokens those changes are not enough. The expert pointers,
   ring positions and buffer ranges were checked and don't overlap, so the cause is still open. Known
   issue in the engine README.
-- Next in E4: find the prefill race, then the cache policy for 128k (frequency-aware eviction,
-  prefetch from the router logits), then `kc eval` against llama-server.
+- Next in E4: find the prefill race, then `kc eval` against llama-server. Expert prefetch from the
+  router logits is the remaining decode idea; at 128k about 12 misses per token remain.
