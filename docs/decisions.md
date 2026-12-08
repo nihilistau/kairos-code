@@ -488,3 +488,14 @@ can be captured as one CUDA graph.
 work against it unchanged; the only new profile differs from `qwen4-35b-local` in its port. The chat
 template is rendered in Rust rather than through a Jinja engine, since one model is served and the render
 is checked against the Jinja output.
+
+## 2026-12-08 — Prefill staging shares an arena with the decode cache
+
+Batched prefill needs room for a layer's staged experts and for the residuals of every chunk in a
+super-chunk, about 1.4 GB. Taking that from the expert cache cost decode 6 tok/s. Instead the first slots
+of the cache are one allocation (the arena) that decode uses as ordinary slots; before a prefill with more
+than one chunk a kernel writes the arena's experts back to spare host spots and marks those experts as
+living in RAM. Decode refills the slots on demand, so it loses only about 50 slots of capacity. Staging uses
+copy-engine copies, not a copy kernel, because a kernel took SMs from the attention half it was meant to
+overlap.
+
