@@ -509,8 +509,11 @@
   misses per token) and 0.09 s in attention. A batched prefill also leaves the cache colder than a
   token-by-token one (82% against 86% hits at 2k; 92% against 96% at 1.5k), because the arena's slots
   are emptied.
+- The cache is now warmed after a prefill: the experts chosen by the last 4 prompt tokens are brought in.
+  Decode after 1500 tokens went 28.7 → 30.7 tok/s (hits 92.5% → 93.8%); after 2048, 17.9 → 18.6.
+  Windows of 16 and 64 tokens raise decode to 33.4 and 36.3 but add 0.4 and 1.7 s to the prefill. With
+  prefill plus 128 tokens counted, 4 and 16 tie, so 4 keeps the time to first token lowest.
 - Next:
-  - warm the expert cache after a batched prefill;
   - KV quantisation, which frees VRAM for cache slots (the 32k-cell KV is ~640 MB in f16);
   - then long context.
 
