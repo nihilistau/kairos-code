@@ -379,3 +379,29 @@
   install script ran into a scratch prefix on this one in M8).
 - Released as 0.1.0. Next: the engine track (E0).
 
+## 2026-12-08 — Engine track E0: build and baseline
+- kairos-code-engine builds on Windows: the math core (MinGW gcc 15.2), the CUDA kernels (CUDA 13.2, VS2019
+  host compiler, sm_75), then `sp-daemon` with `wire_cuda_backend`. It only builds against the private
+  core (`shannon-prime-kairos/core`): the public `shannon-prime-system` submodule lacks
+  `sp_matmul_register_ext` and `sp_moe_register_ext`, which the CUDA code calls, and `qwen36_state_new`,
+  `qwen36_step` and `sp_model_to_gemma4_moe`, which the daemon links (see decisions).
+- `bench/bench.py` in the engine repo sends the llama.cpp bench's requests (warm-up, 128-token count, two
+  256-token stories, a ~4k-token summarise) to llama-server or sp-daemon and reads each server's own
+  timings; `bench/run-daemon.ps1` starts the daemon with an env file of engine settings.
+- Gemma4-26B-A4B (Kairos's model, Q4_K_M `.sp-model`) with Kairos's engine settings (6 GB expert cache,
+  batched prefill, fp16 KV), two runs: decode **35.8 / 37.4** and **36.3 / 39.8 tok/s**, 4k prefill
+  **970 / 986 tok/s** (4371 tokens in 4.4-4.5 s), 9.97 GB VRAM. The engine's own record from 2026-10-20 was
+  35.5 tok/s and 4204 tokens in 5.95 s.
+- What carries over to Qwen4-35B-A3B:
+  - expert streaming with a GPU expert cache (decayed-frequency eviction) and a CPU path for misses;
+  - batched prefill, ring/fp16 KV, prefix and rolling snapshots;
+  - the daemon and its tokenizer plumbing.
+  
+  The core already has a Qwen3.6 (qwen35moe) forward: Gated DeltaNet + gated full attention + MoE, the same
+  30/10 layer split, top-1 exact against llama.cpp, with O(1)-state decode. But its serving lane is
+  CPU-orchestrated with GPU GEMV hooks: about 6 tok/s, greedy only, prefill by stepping (0.16 s/token).
+  The fast GPU decode path exists only for Gemma4.
+- The daemon speaks its own `/v1/chat` (SSE text deltas), not the OpenAI API, and kc's `sp-daemon` backend
+  is still a stub, so kc can't drive it yet (E2's server work).
+- Next: E1. Load Qwen4's GGUF (trunk + PLE shards) through `sp_transcode`, find what Qwen4 adds over Qwen3.6
+  (the sparse-attention layers, the PLE table), and match llama.cpp's logits on a fixed prompt set.
