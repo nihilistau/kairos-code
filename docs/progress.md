@@ -405,3 +405,34 @@
   is still a stub, so kc can't drive it yet (E2's server work).
 - Next: E1. Load Qwen4's GGUF (trunk + PLE shards) through `sp_transcode`, find what Qwen4 adds over Qwen3.6
   (the sparse-attention layers, the PLE table), and match llama.cpp's logits on a fixed prompt set.
+
+## 2026-12-08 — Engine track E1: Qwen4 forward pass
+- `tools/qwen4` in kairos-code-engine ([PR #3](https://github.com/nihilistau/kairos-code-engine/pull/3)) is a
+  from-scratch Rust implementation of `qwen4exp`. It covers hyper-connections (4 streams), 30 Gated DeltaNet
+  layers, 10 gated attention layers with QSA selection, the 256-expert MoE with a shared expert, and the n-gram
+  PLE block from the separate PLE GGUF. It has two forms: an f32 CPU reference, and a CUDA decoder (PTX via the
+  driver API, experts paged into a VRAM LRU cache). Its BPE tokenizer matches `llama-tokenize` on 10 cases,
+  covering code, CRLF, Unicode, emoji, control tokens and tool-call markup.
+- Against llama.cpp b13024's CUDA build, 5 × 128 tokens of `bench/e1/text.txt`:
+
+  | | mean KL | top-1 | PPL |
+  |---|---|---|---|
+  | CPU reference | 0.0280 | 90.8% | 4.972 |
+  | CUDA decoder | 0.0274 | 92.7% | 4.929 |
+  | llama.cpp's own CPU build | 0.0255 | 92.4% | 4.863 |
+
+  The base PPL is 4.746. Per-tensor traces against `llama-eval-callback` show 1-10% drift that grows layer by
+  layer with no structural break, which is activation precision. At 4k context (one chunk), QSA selection
+  against dense attention gives PPL 5.210 vs 5.206 (llama.cpp 5.230), with KL 0.025 for both.
+- GPU decode after an 11-token prompt, 256 tokens: 7.7 → **32.7 tok/s** (llama.cpp 37.3).
+  - Warp-contiguous matvec loads: 12.8 → 21.8.
+  - The IQ4_XS table moved out of `__constant__` memory (2.6× on the expert matvec) and the per-layer
+    sync dropped: 23.6.
+  - `--ram-experts`, which holds all 17.4 GB of experts in RAM, page-locked up to the driver's ~15 GB limit:
+    32.7. The model is on a USB SSD and expert misses read through the mapping ran at 0.7-1.2 GB/s; from RAM
+    it is 10 GB/s. Start-up is then 47 s.
+  - Per token, 19.9 ms is GPU work and the rest is mostly ~1,240 kernel launches (about 9 µs each under
+    WDDM) issued after each layer's routing sync. The hit rate is 92% with 2,084 VRAM slots.
+- Next: E2. Remove the per-layer host sync: device-side expert lookup, with misses read straight from
+  page-locked RAM. Then the token becomes a CUDA graph, and comes batched prefill, the OpenAI-compatible
+  server and KV quant.
