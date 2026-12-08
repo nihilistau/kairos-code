@@ -85,7 +85,7 @@ running log: what was done, what was measured, what's next.
 
 ## Inputs already on disk
 
-- Local model: `J:\Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-trunk.gguf` + `F:\llama-ple\Qwen4-35B-A3B-Uncensored-AD-PLE.gguf`
+- Local model: `D:\Files\Models\Qwen4-35b-A3-Uncensored\Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-trunk.gguf` + `F:\llama-ple\Qwen4-35B-A3B-Uncensored-AD-PLE.gguf`
   served by `D:\llama.cpp\b13024-cu124\llama-server.exe` (launch lines in `docs/model-notes.md`).
   It exposes `/v1/chat/completions` and Anthropic-style `/v1/messages`.
 - Benchmark project and results: `D:\Files\Projects\test-project`.

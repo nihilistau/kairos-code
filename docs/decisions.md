@@ -472,3 +472,30 @@ llama.cpp's CPU build differs from its CUDA build by mean KL 0.026 on the same t
 means a KL of that size against the CUDA build, not bit-exactness, which no other backend has either. Both the
 CPU reference and the CUDA decoder land there (0.028, 0.027), and the per-tensor traces show no structural
 difference.
+
+## 2026-12-08 — Qwen4 experts swap between VRAM and pinned RAM on the GPU
+
+Every routed expert has exactly one home at a time: a VRAM slot or a spot in page-locked, device-mapped
+RAM, and a miss swaps the two. A layout with permanent RAM homes plus a VRAM cache needed 17.4 GB pinned,
+past Windows' ~15.4 GB limit, and once trimmed to fit left only 708 slots (83.5% hits, 27 tok/s). The swap
+layout keeps all 3,632 slots, and since lookup and swap are kernels, the token never waits on the CPU and
+can be captured as one CUDA graph.
+
+## 2026-12-08 — The engine serves the llama-server dialect, not a new API
+
+`qwen4 serve` copies llama-server's OpenAI dialect (`reasoning_content`, `chat_template_kwargs`,
+`thinking_budget_tokens`, `timings`) so kc's existing openai-compat backend, its profiles and the bench
+work against it unchanged; the only new profile differs from `qwen4-35b-local` in its port. The chat
+template is rendered in Rust rather than through a Jinja engine, since one model is served and the render
+is checked against the Jinja output.
+
+## 2026-12-08 — Prefill staging shares an arena with the decode cache
+
+Batched prefill needs room for a layer's staged experts and for the residuals of every chunk in a
+super-chunk: one expert's worth of space per expert in a layer, plus the residual rows. Taking that from the expert cache cost decode 6 tok/s. Instead the first slots
+of the cache are one allocation (the arena) that decode uses as ordinary slots; before a prefill with more
+than one chunk a kernel writes the arena's experts back to spare host spots and marks those experts as
+living in RAM. Decode refills the slots on demand, so it loses only about 50 slots of capacity. Staging uses
+copy-engine copies, not a copy kernel, because a kernel took SMs from the attention half it was meant to
+overlap.
+

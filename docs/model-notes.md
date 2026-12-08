@@ -16,14 +16,14 @@ n-gram (PLE) table split onto the Optane, all expert layers in RAM, GPU expert c
 Launch (256k):
 
 ```
-D:\llama.cpp\b13024-cu124\llama-server.exe -m J:\Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-trunk.gguf --ple F:\llama-ple\Qwen4-35B-A3B-Uncensored-AD-PLE.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 5120 -c 262144 -ctk q4_0 -ctv q4_0 --parallel 1 --jinja
+D:\llama.cpp\b13024-cu124\llama-server.exe -m D:\Files\Models\Qwen4-35b-A3-Uncensored\Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-trunk.gguf --ple F:\llama-ple\Qwen4-35B-A3B-Uncensored-AD-PLE.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 5120 -c 262144 -ctk q4_0 -ctv q4_0 --parallel 1 --jinja
 ```
 
 Launch used by the test-project coding runs (128k, q8 KV) — this is the server profile
 `profiles/qwen4-35b-local.toml` targets, port 8080, alias `qwen4-35b`:
 
 ```
-D:\llama.cpp13024-cu124\llama-server.exe -m J:\Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-trunk.gguf --ple F:\llama-ple\Qwen4-35B-A3B-Uncensored-AD-PLE.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 5120 -c 131072 -ctk q8_0 -ctv q8_0 --parallel 1 --jinja --alias qwen4-35b --port 8080
+D:\llama.cpp13024-cu124\llama-server.exe -m D:\Files\Models\Qwen4-35b-A3-Uncensored\Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-trunk.gguf --ple F:\llama-ple\Qwen4-35B-A3B-Uncensored-AD-PLE.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 5120 -c 131072 -ctk q8_0 -ctv q8_0 --parallel 1 --jinja --alias qwen4-35b --port 8080
 ```
 
 ## As a coding agent

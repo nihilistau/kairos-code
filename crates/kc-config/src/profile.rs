@@ -192,6 +192,10 @@ pub const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../profiles/openrouter-qwen4-35b-a3b.toml"),
     ),
     (
+        "qwen4-35b-engine",
+        include_str!("../../../profiles/qwen4-35b-engine.toml"),
+    ),
+    (
         "qwen4-35b-local-anthropic",
         include_str!("../../../profiles/qwen4-35b-local-anthropic.toml"),
     ),

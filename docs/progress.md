@@ -436,3 +436,44 @@
 - Next: E2. Remove the per-layer host sync: device-side expert lookup, with misses read straight from
   page-locked RAM. Then the token becomes a CUDA graph, and comes batched prefill, the OpenAI-compatible
   server and KV quant.
+
+## 2026-12-08 — Engine E2, part 1: device-side expert cache, graphs, dp4a, the server
+
+- The per-layer host sync is gone. With `--ram-experts` each expert is in a VRAM slot or in page-locked
+  mapped RAM; `expert_lookup` (one 1024-thread block, LRU argmin) and `expert_swap` (victim to tmp,
+  newcomer in, victim back out on a side stream) run on the GPU. Slots carved from 256 MiB chunks instead
+  of one allocation each: 2,084 → 3,632 slots, hit rate 92% → 96.5%.
+- Decode after an 11-token prompt, 256 tokens (tok/s): chunked slots 37.6 (synced path), device cache 35.3,
+  + CUDA graph 37.4, side-stream write-back 36.7, dp4a 35.4. The step is now bound by `cuGraphLaunch`
+  (about 4.8 ms of CPU for ~1,400 nodes) and a ~2.3 ms gap between tokens, not by GPU work.
+- dp4a Q8_0 matvecs: ~300 GB/s against ~210, and closer to llama.cpp: KL 0.0274 → 0.0266 (5 × 128);
+  one 2048-token chunk at 4k: KL 0.0203, PPL 5.2264 (llama.cpp 5.2295), top-1 93.0%.
+- `qwen4 serve` (port 8090) speaks llama-server's dialect; the Rust chat-template render matches the
+  Jinja on 4 cases. New built-in profile `qwen4-35b-engine`. `kc run -P qwen4-35b-engine` fixed the
+  calc.py task in 4 requests: prompt 5,295 tokens (72% cached across requests, 91-95% on follow-ups),
+  158 out, prefill 67 s, decode 9 s.
+- Measured weak spots: prefill is token-at-a-time, ~22 tok/s (llama.cpp 359); decode falls to 17-19 tok/s
+  at ~1.3k cells, because `attn_decode` walks the cells serially in 16 blocks.
+- Next: batched prefill (GEMM, batched GDN, experts grouped), then split-K attention decode.
+
+## 2026-12-08 — Engine E2, part 2: batched prefill
+
+- Prefill runs in 256-token chunks inside super-chunks of up to 4096, layer by layer: int8 dp4a matrix
+  kernels (8 tokens per pass), one kernel each for the GDN, conv and PLE recurrences, an online-softmax
+  attention kernel, and QSA selection on the device (bisection on score bits). Experts are grouped on the
+  CPU after the routing ids come down; missing ones are copied by the copy engine on a side stream while
+  the attention half runs.
+- A 2048-token prompt (seconds): token by token 68.9, batch 256 21.1, batch 512 17.9, + staging 15.3,
+  + overlap 13.5-14, final with the arena 15.0 (137 tok/s; llama.cpp 359).
+- Against llama.cpp: 5 × 128 KL 0.0257, PPL 4.856, top-1 92.7%; one 4096-token chunk KL 0.0228, PPL 5.266,
+  top-1 93.2% (token-by-token decoder 0.0203, CPU reference 0.0248).
+- The first version took its buffers from the expert cache and decode fell 30.2 → 24.4 tok/s; with the
+  arena decode is 26.4 (91.0% hits, 3,553 slots) against 30.2 (93.3%, 3,602), and 16.2 against 17.4 after
+  a 2k prompt. These baselines are lower than part 1's because the trunk now loads from D:, measured after
+  a restart.
+- Profile of the 2048-token prefill: dense Q8_0 products 5.6 s, expert products 4.2 s, attention 0.8 s.
+- `qwen4 serve` now prefills through this path: a chat request ran at 26.8 tok/s prompt (38 tokens) and
+  21.5 tok/s decode.
+- Next: a tensor-core (mma) int8 GEMM for prefill, split-K attention decode, then device QSA in the
+  decode graph.
+
