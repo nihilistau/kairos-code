@@ -477,3 +477,71 @@
 - Next: a tensor-core (mma) int8 GEMM for prefill, split-K attention decode, then device QSA in the
   decode graph.
 
+## 2026-12-08 — Engine E2, part 3: prefill on the tensor cores
+
+- Int8 `mma.sync` m8n8k16 kernels for the prefill products. On random Q8_0 weights at 256 tokens: about
+  10 TOPS against 1.5 for dp4a, with results matching to 1e-6 relative.
+- A 2048-token prompt, step by step (seconds): 15.0 at the start; tensor cores for Q8_0 10.1; for the
+  experts (Q4_K, Q5_K, IQ4_XS) 7.8; staging ring 7.1; expert grouping on the GPU 6.9; parallel PLE reads
+  6.2; positioned PLE reads 5.9. That is 347 tok/s, against llama.cpp's 359.
+- Profiles found the idle time:
+  - First, ~78 ms waits per layer for expert copies (12.4 GB at 6.1 GB/s per 2048 tokens). A ring lets
+    the next layer's copies overlap the current one.
+  - Then ~236 ms per chunk reading PLE rows: 4096 rows of 80 bytes, each a page fault on the 12.8 GB
+    mapping, about 40 µs even when cached. Positioned reads fixed that.
+  - What remains: 4.5 s of kernels (expert products 2.2 s, dense 0.8 s, attention 0.8 s).
+- Against llama.cpp:
+  - 5 × 128 tokens: KL 0.0222, top-1 94.0%.
+  - One 4096-token chunk: KL 0.0208, PPL 5.2271 (llama.cpp 5.2295), top-1 93.1%.
+  - Determinism: 19 of 20 repeated 4k runs gave results bit-identical to a prefill with no staging. The
+    one outlier (PPL 5.2253) was an early ring build and did not recur; the same flakiness was seen
+    before a restart in part 2.
+- Decode after an 11-token prompt: 27.4 tok/s, up from 26.4. Each token's PLE rows are now cheaper.
+- Through `qwen4 serve`, a 714-token prompt prefilled at 202 tok/s.
+- Split decode attention (16 blocks per head, merged by online softmax) and QSA selection on the device,
+  so the decode graph stays on past 2k cells. Decoder KL at 4k: 0.0200, against 0.0203 before.
+  - After a 1500-token prompt: 24.5 → 28.7 tok/s.
+  - On a chat prompt: 32.6 against 30.2 tok/s. Greedy outputs diverge after ten tokens (the summation
+    order changed), so the miss counts differ too.
+  - After a 2048-token prompt: 17.4 → 17.9 tok/s only.
+- The assumption in part 1 was wrong. Long-context decode is slow because of expert-cache misses, not
+  attention: 64 tokens after a 2048-token prompt spent 2.2 s of 3.7 s in `expert_swap` (82% hits, ~45
+  misses per token) and 0.09 s in attention. A batched prefill also leaves the cache colder than a
+  token-by-token one (82% against 86% hits at 2k; 92% against 96% at 1.5k), because the arena's slots
+  are emptied.
+- The cache is now warmed after a prefill: the experts chosen by the last 4 prompt tokens are brought in.
+  Decode after 1500 tokens went 28.7 → 30.7 tok/s (hits 92.5% → 93.8%); after 2048, 17.9 → 18.6.
+  Windows of 16 and 64 tokens raise decode to 33.4 and 36.3 but add 0.4 and 1.7 s to the prefill. With
+  prefill plus 128 tokens counted, 4 and 16 tie, so 4 keeps the time to first token lowest.
+- Next:
+  - KV quantisation, which frees VRAM for cache slots (the 32k-cell KV is ~640 MB in f16);
+  - then long context.
+
+## 2026-12-08 — Engine E2, part 4: KV quantisation, long context, expert size classes
+
+- `--kv q8|q4`: int8 or 4-bit values with an f16 scale per 32. One 4096-token chunk against llama.cpp:
+  f16 KL 0.0208, q8 0.0210, q4 0.0336 (top-1 93.1, 93.1, 91.5%).
+- Expert size classes, with slots and host spots per class:
+  - 8k: 3553 → 4164 slots.
+  - 32k f16: 3239 → 3861 slots.
+  - 32k q8: 3374 → 4022 slots.
+- Decode on the same 256 tokens (`--force`), after a short chat prompt, against llama.cpp's targets:
+  - 32k f16: 32.0 → 34.4 tok/s.
+  - 32k q8: 34.8 tok/s (target 37.3).
+  - 128k q8: 32.3 tok/s (target 35.6). It did not start before.
+  - 256k q4: 31.4 tok/s (target 34.3). It did not start before.
+- The QSA indexer's raw keys are now a 2112-position ring; it is part of the saved server state.
+- PLE reads go through 16 file handles: Windows serialises reads on a synchronous handle, so the
+  parallel reads had been sequential. 4096 rows: ~150 ms → ~20 ms.
+- Prefill:
+  - 2048 tokens: 5.6 s.
+  - 4096 tokens (llama.cpp's own KL tokens): 12.5–13.0 s, about 320 tok/s against 359. Attention is
+    4.8 s of that, 0.8 s at 2k.
+  - Tried one block per (KV head, token) serving all 8 query heads. It matched the old kernel to 1e-7
+    but was slower (15.6 s), so it was dropped.
+  - The next step is tensor-core attention over a tile of tokens.
+- A 1e-7 rounding difference moved the KL against llama.cpp from 0.0222 to 0.0257 (5 × 128),
+  presumably by tipping near-tied expert choices. KL differences under ~0.004 are noise.
+- `--force` decodes a given token list. Before it, A/B decode numbers compared different text: greedy
+  outputs diverge after a few tokens whenever the arithmetic changes.
+

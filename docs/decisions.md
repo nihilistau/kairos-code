@@ -499,3 +499,25 @@ living in RAM. Decode refills the slots on demand, so it loses only about 50 slo
 copy-engine copies, not a copy kernel, because a kernel took SMs from the attention half it was meant to
 overlap.
 
+## 2026-12-08 — Prefill products on the tensor cores, int8 against int8
+
+The prefill matrix products use `mma.sync` m8n8k16 on int8, the instruction Turing (sm_75) has, rather
+than dequantising to f16 for the f16 tensor cores. The activations are already quantised to int8 in blocks
+of 32 for the dp4a path, and every weight format here dequantises to small integers with one scale (and
+for K-quants one min) per 32 values, so a 32-value block is two mmas and one float multiply-add per
+output. Inside a block each lane feeds the same 8 consecutive bytes of weights and activations to both
+mmas: the mma's k order is free as long as both operands agree, which makes every fragment one 64-bit
+shared-memory load with no shuffling. The K-quant min term needs the sum of each activation block, taken
+once per tile with dp4a.
+
+## 2026-12-08 — The expert cache is partitioned by expert size
+
+Qwen4's routed experts come in three sizes (IQ4_XS, Q4_K and Q5_K layers; 1.67 to 2.16 MB). Every VRAM
+slot and page-locked host spot used to be as large as the largest, which wasted about 16% of both. That
+waste was what kept 128k and 256k contexts from starting: the experts outside VRAM needed more
+page-locked memory than Windows allows. Now each size class has its own slots and spots, at its size.
+A miss evicts only a slot of its own class, so the victim always fits the spot the newcomer leaves, and
+the swap stays a fixed pair of copies with no allocation. The cost is that the classes no longer share
+capacity. Slots are shared out in proportion to each class's layers, since every layer routes the same
+number of experts per token. Hit rates came out higher anyway, because there are 17–19% more slots.
+
