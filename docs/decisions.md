@@ -567,3 +567,16 @@ predicted from free-memory figures. The VRAM estimate (`fit`) only makes an impo
 in milliseconds instead of after the weights load. f16 KV is never picked, because q8 measured no KL
 cost at 4k and leaves more VRAM for expert slots. Ultra (256k) now starts with q8, which it could not
 do before expert slots were split by size class.
+
+## 2026-12-08 — The KV cache's unused tail is lent to the expert cache
+
+A long context reserves its whole KV cache when the model is built, but a conversation reaches the
+end of it late or never, and decode speed is set by the number of expert slots. So the cells past the
+first 4096 of each attention layer's K and V buffers are carved into expert slots and taken back,
+row by row, before a write reaches them. Taking a row back uses the prefill arena's mechanism:
+the experts move to spare page-locked host spots, and the slots leave their size class so no miss
+refills them. The alternatives were mapping KV pages on demand with CUDA virtual memory, which needs
+the expert slots to be separately mapped as well, and simply reserving less KV, which lowers the
+context a request can use. The first 4096 cells stay with the KV cache so short chats never move
+experts. The cost is page-locked host memory for the spare spots (about 1.3 GB at 128k q8). When that
+can't be had, the engine starts without lending.
