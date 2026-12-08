@@ -545,3 +545,19 @@
 - `--force` decodes a given token list. Before it, A/B decode numbers compared different text: greedy
   outputs diverge after a few tokens whenever the arithmetic changes.
 
+
+## 2026-12-08 — Engine track E2 part 5: tensor-core prefill attention
+
+- `attn_prefill_tc` is f16 `mma.sync` m16n8k8 over tiles of 16 cells, one block per (KV head, token),
+  with 4 warps merged at the end. Scores are S^T = K Q^T, cells × 8 heads, so nothing is padded.
+- Measured on a 4096-token prompt (the bench text repeated). The f32 kernel takes 11.2–11.7 s and
+  the tensor-core kernel 9.1–9.5 s, about 440 tok/s against llama.cpp's 359. On llama.cpp's 4k KL
+  chunk, the whole chunk drops from 24.7 to 22.7 s; that time includes scoring on the CPU.
+- KL against llama.cpp at 4k, f32 → tensor cores:
+  - f16 KV: 0.0208 → 0.0211.
+  - q8 KV: 0.0210 → 0.0221.
+  - q4 KV: 0.0336 → 0.0349.
+
+  These are within routing noise. P and V are rounded to f16, as in llama.cpp's flash attention.
+- Next in E2: the Anthropic `/v1/messages` endpoint, constrained (JSON-schema) output, slot
+  save/restore, failing cleanly when VRAM runs out, and a benchmark against llama.cpp.
