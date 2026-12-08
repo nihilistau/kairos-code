@@ -51,7 +51,8 @@ A profile says how to reach one model. kc ships with these built in:
 
 | Profile | Model | Needs |
 |---|---|---|
-| `qwen4-35b-local` (the default) | Qwen4-35B-A3B on llama-server at `127.0.0.1:8080` | a running llama-server (launch lines in `docs/model-notes.md`) |
+| `qwen4-35b-engine` (the default) | Qwen4-35B-A3B on kairos-code-engine's `qwen4 serve` at `127.0.0.1:8090` | a running `qwen4 serve` (launch line in the profile) |
+| `qwen4-35b-local` | the same model on llama-server at `127.0.0.1:8080`, the fallback | a running llama-server (launch lines in `docs/model-notes.md`) |
 | `openrouter-qwen4-35b-a3b` | qwen/qwen4-35b-a3b | an OpenRouter key |
 | `openrouter-glm-5.3`, `openrouter-deepseek-v4.1-flash`, `openrouter-mimo-v2.6-pro` | the same, on OpenRouter | an OpenRouter key |
 | `qwen4-35b-local-anthropic` | the same llama-server, through its Anthropic-style `/v1/messages` | a running llama-server |

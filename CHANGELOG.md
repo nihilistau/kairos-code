@@ -12,6 +12,14 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
   matching llama.cpp's logits within its own CPU/GPU spread; decode 32.7 tok/s on the RTX 2060.
 - Engine track E2, part 1: device-side expert cache, CUDA graphs and dp4a bring decode to 35-37 tok/s;
   `qwen4 serve` is an OpenAI-compatible server, and the new built-in profile `qwen4-35b-engine` points kc at it.
+- Engine track E2, later parts, and E3: batched prefill on the tensor cores, quantised KV (q8/q4) to 256k,
+  prompt-cache slot files, server features; `qwen4 tune` writes run profiles, and PLE rows have selectable read
+  modes. Details in kairos-code-engine's CHANGELOG.
+- Engine track E4: the KV cache lends its unused tail to the expert cache (128k decode 34.2 → 36.1 tok/s, 256k
+  32.3 → 36.3). A wrong transpose in prefill attention, found by the eval, is fixed. `kc eval` against the
+  engine at 128k: 74/75, against llama-server's 73–74/75.
+- **`qwen4-35b-engine` is the default profile** (128k context, `qwen4 serve` on port 8090). `qwen4-35b-local`
+  (llama-server) is the fallback: pass `-P qwen4-35b-local` or set `KC_PROFILE`.
 
 ## 0.1.0 — 2026-12-08 — First cut
 - `README.md`: what kc is, the eval numbers, install, profiles and keys, commands, permissions, layout.

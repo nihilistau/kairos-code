@@ -9,7 +9,7 @@ use std::time::Duration;
 const REPO: &str = "https://github.com/nihilistau/kairos-code.git";
 
 pub fn profiles(json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let default = std::env::var("KC_PROFILE").unwrap_or_else(|_| "qwen4-35b-local".into());
+    let default = std::env::var("KC_PROFILE").unwrap_or_else(|_| profile::DEFAULT.into());
     if json {
         // One array, nothing else on stdout; the key itself is never here.
         println!("{}", serde_json::to_string_pretty(&profile_rows())?);

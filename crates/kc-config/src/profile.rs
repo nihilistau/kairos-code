@@ -205,6 +205,10 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ),
 ];
 
+/// The profile kc uses when neither `-P` nor `$KC_PROFILE` names one: the local model on
+/// kairos-code-engine. `qwen4-35b-local` (llama-server) is the fallback.
+pub const DEFAULT: &str = "qwen4-35b-engine";
+
 /// A profile by path or name: from disk when [`find`] finds it, else built in.
 pub fn named(name_or_path: &str) -> Result<Profile, ProfileError> {
     match find(name_or_path) {

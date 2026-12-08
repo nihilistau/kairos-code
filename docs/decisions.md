@@ -580,3 +580,15 @@ the expert slots to be separately mapped as well, and simply reserving less KV, 
 context a request can use. The first 4096 cells stay with the KV cache so short chats never move
 experts. The cost is page-locked host memory for the spare spots (about 1.3 GB at 128k q8). When that
 can't be had, the engine starts without lending.
+
+## 2026-12-09 — The engine is the default local profile
+
+`qwen4-35b-engine` (kairos-code-engine's `qwen4 serve`, 128k q8) replaces `qwen4-35b-local` (llama-server)
+as the profile kc uses when none is named. With the transpose fix in prefill attention, the engine's
+staged-arm `kc eval` scored 74/75 against llama-server's 73/75 and 74/75. It is faster per token in
+decode (20.8 against 19.0–19.1 tok/s over a whole run) and in prefill (about 225 against 110 tok/s of
+uncached prompt), and lending gives it more expert slots at long context. llama-server stays as the
+fallback profile, because it runs models the engine does not (anything but Qwen4), and because a
+regression in the engine should not leave kc without a local model. The first engine eval, before the
+fix, scored 71/75 with tool-call loops. One eval is a thin sample at temperature 0.6, so the switch is
+revisited if later evals drop.
