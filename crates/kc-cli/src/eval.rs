@@ -324,23 +324,43 @@ pub fn score(run: &Path, hidden: &Path, total: u32) -> Result<Score, Box<dyn std
     // exits, so it never kills a later process that reuses the pid).
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let watchdog = std::thread::spawn(move || {
-        if done_rx.recv_timeout(Duration::from_secs(600))
-            == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        {
+        let late = done_rx.recv_timeout(Duration::from_secs(600))
+            == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+        if late {
             kc_tools::kill_tree(pid);
         }
+        late
     });
     let output = child.wait_with_output();
     drop(done_tx);
-    let _ = watchdog.join();
+    let killed = watchdog.join().unwrap_or(false);
     let output = output?;
-    let out = format!(
+    let mut out = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    if killed {
+        out.push_str(
+            "
+[kc eval: the tests were still running after 600 s and were killed]
+",
+        );
+    }
     std::fs::write(run.join(report), &out)?;
-    let count = |word: &str| -> u32 {
+    let (passed, failed, errors) = tally(&out);
+    Ok(Score {
+        passed,
+        failed,
+        errors,
+        total: total.max(passed + failed),
+    })
+}
+
+/// (passed, failed, errors) from pytest -q output: its summary line, or when it never got there (the tests
+/// hung and were killed), the progress characters printed so far.
+fn tally(out: &str) -> (u32, u32, u32) {
+    let count = |word: &str| -> Option<u32> {
         out.split([',', '\n', '='])
             .filter_map(|seg| {
                 let seg = seg.trim();
@@ -348,15 +368,27 @@ pub fn score(run: &Path, hidden: &Path, total: u32) -> Result<Score, Box<dyn std
                 rest.starts_with(word).then(|| n.parse().ok()).flatten()
             })
             .next_back()
-            .unwrap_or(0)
     };
-    let (passed, failed, errors) = (count("passed"), count("failed"), count("error"));
-    Ok(Score {
-        passed,
-        failed,
-        errors,
-        total: total.max(passed + failed),
-    })
+    let (p, f, e) = (count("passed"), count("failed"), count("error"));
+    if p.is_some() || f.is_some() || e.is_some() {
+        return (p.unwrap_or(0), f.unwrap_or(0), e.unwrap_or(0));
+    }
+    let mut t = (0, 0, 0);
+    for line in out.lines() {
+        let marks = line.split(" [").next().unwrap_or("").trim_end();
+        if marks.is_empty() || !marks.chars().all(|c| ".FEsxX".contains(c)) {
+            continue;
+        }
+        for c in marks.chars() {
+            match c {
+                '.' => t.0 += 1,
+                'F' => t.1 += 1,
+                'E' => t.2 += 1,
+                _ => {}
+            }
+        }
+    }
+    t
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -454,6 +486,43 @@ mod tests {
             let t = std::fs::read_to_string(dir.path().join(f)).unwrap();
             assert!(t.contains("from sheet import"), "{f}");
         }
+    }
+
+    #[test]
+    fn tally_reads_the_summary_or_the_progress() {
+        assert_eq!(
+            tally(
+                "..F. [100%]
+FAILED ::t - x
+1 failed, 3 passed in 0.1s
+"
+            ),
+            (3, 1, 0)
+        );
+        assert_eq!(
+            tally(
+                "2 passed, 1 error in 0.2s
+"
+            ),
+            (2, 0, 1)
+        );
+        // killed mid-run: no summary
+        assert_eq!(
+            tally(
+                "FF....F [ 10%]
+..E.
+[kc eval: the tests were still running]
+"
+            ),
+            (7, 3, 1)
+        );
+        assert_eq!(
+            tally(
+                "ImportError: no module named sheet
+"
+            ),
+            (0, 0, 0)
+        );
     }
 
     #[test]

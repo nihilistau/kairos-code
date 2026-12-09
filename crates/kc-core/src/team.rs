@@ -72,18 +72,22 @@ pub const HANDOVER_PROMPT: &str = "You are out of budget and must stop now; do n
 for the orchestrator: what you finished (files), what you checked and what it showed, what is unfinished or \
 failing and what you were about to do next.";
 
-fn subagent_note(role: &str) -> String {
+/// When a team's agents get their one note about the turns they have left.
+pub const TEAM_NUDGE_AT: f32 = 0.75;
+
+fn subagent_note(role: &str, max_turns: u32) -> String {
     let what = if role == "reviewer" {
         "You are a reviewer subagent. Check the work described in the brief against its acceptance check: read \
          the code, run the tests or commands that prove it. Don't change files unless the brief says so. End with \
          PASS or FAIL on the first line, then what you checked and, for FAIL, what has to change."
     } else {
         "You are a worker subagent. Do the task in the brief and nothing else. Check your work (build, run the \
-         tests) before you finish. End with a short report: what you changed (files), what you ran to check it \
-         and what it showed, and anything left open."
+         tests) before you finish. Once the brief's check passes, stop: more tests, scratch scripts or edge \
+         cases beyond the brief are out of scope. End with a short report: what you changed (files), what you \
+         ran to check it and what it showed, and anything left open."
     };
     format!(
-        "{what} You work for an orchestrator, not a person. If you are blocked or need a decision only it can \
+        "{what} You have {max_turns} turns. You work for an orchestrator, not a person. If you are blocked or need a decision only it can \
          make, call message_orchestrator with kind question or blocker and wait for the answer; use kind \
          progress for a note it should see while you keep working."
     )
@@ -196,7 +200,8 @@ impl Team {
         cfg.max_total_tokens = spec.max_total_tokens;
         cfg.compact_at = self.cfg.compact_at;
         cfg.instructions = self.cfg.instructions.clone();
-        cfg.role_note = Some(subagent_note(&role));
+        cfg.role_note = Some(subagent_note(&role, max_turns));
+        cfg.turn_nudge_at = TEAM_NUDGE_AT;
         let log = RunLog::to_file(&self.cfg.dir.join(format!("{id}.jsonl")))
             .map_err(|e| e.to_string())?;
         let mut agent = Agent::new(

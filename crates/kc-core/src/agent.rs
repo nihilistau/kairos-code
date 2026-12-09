@@ -48,6 +48,9 @@ pub struct Config {
     pub instructions: Option<Instructions>,
     /// What this agent is for in a team (orchestrator, worker, reviewer), added to the system prompt.
     pub role_note: Option<String>,
+    /// After this fraction of `max_turns`, tell the agent once how many turns are left. 0 is off; teams
+    /// turn it on, solo runs leave it off.
+    pub turn_nudge_at: f32,
 }
 
 impl Config {
@@ -91,6 +94,7 @@ impl Default for Config {
             compact_at: DEFAULT_COMPACT_AT,
             instructions: None,
             role_note: None,
+            turn_nudge_at: 0.0,
         }
     }
 }
@@ -289,6 +293,8 @@ pub struct Agent {
     last_task: String,
     /// Tool calls since the last compaction: call (name and arguments) to (times, hash of the result).
     calls_seen: std::collections::HashMap<String, (u32, u64)>,
+    /// Hashes of the newest calls (name and arguments), for spotting a run going in a circle.
+    recent_calls: Vec<u64>,
 }
 
 /// Below this many free tokens the loop stops instead of sending another request.
@@ -298,6 +304,29 @@ const SUMMARY_MAX: u32 = 2048;
 /// Most history kept verbatim after a compaction, in estimated tokens; never more than a quarter of the
 /// compaction threshold, so the result is well under it.
 const TAIL_TOKENS: u64 = 8000;
+
+/// The turn after which the budget note goes out, if any: `at` of the way through, never the last turn.
+pub fn nudge_turn(max_turns: u32, at: f32) -> Option<u32> {
+    (at > 0.0 && at < 1.0 && max_turns >= 4)
+        .then(|| ((max_turns as f32 * at).ceil() as u32).clamp(1, max_turns - 1))
+}
+
+/// The budget note: how many turns are left and what to do with them.
+pub fn turn_nudge(left: u32, max_turns: u32) -> String {
+    format!(
+        "{left} of your {max_turns} turns are left. Finish what the task asks: run its check, fix what fails, then          stop and give your final answer. Don't start work the task didn't ask for."
+    )
+}
+
+/// The longest circle of calls the agent is told about.
+const MAX_CYCLE: usize = 12;
+
+/// The length of a circle the newest calls close: the smallest p (2 to `MAX_CYCLE`) whose last p calls
+/// are the p before them again, in order. A single call made twice is `note_repeat`'s business.
+pub fn cycle_period(calls: &[u64]) -> Option<usize> {
+    let n = calls.len();
+    (2..=MAX_CYCLE).find(|&p| n >= 2 * p && calls[n - p..] == calls[n - 2 * p..n - p])
+}
 
 const EMPTY_TURN_NUDGE: &str = "Your last turn ended with no answer and no tool call. Carry on with the task: \
 call a tool, or if the task is done, give your final answer.";
@@ -396,6 +425,7 @@ impl Agent {
             auto_compact_off: false,
             last_task: String::new(),
             calls_seen: Default::default(),
+            recent_calls: Vec::new(),
         }
     }
 
@@ -493,6 +523,10 @@ impl Agent {
 
     pub fn cfg_max_turns(&mut self, n: u32) {
         self.cfg.max_turns = n;
+    }
+
+    pub fn cfg_turn_nudge_at(&mut self, at: f32) {
+        self.cfg.turn_nudge_at = at;
     }
 
     pub fn config(&self) -> &Config {
@@ -750,6 +784,12 @@ impl Agent {
                 };
                 self.push(Message::tool_result(call.id, result));
             }
+            if nudge_turn(self.cfg.max_turns, self.cfg.turn_nudge_at) == Some(*turns) {
+                let note = turn_nudge(self.cfg.max_turns - *turns, self.cfg.max_turns);
+                self.log
+                    .write("nudge", json!({"turn": *turns, "text": note}));
+                self.push(Message::user(note));
+            }
         })
     }
 
@@ -843,6 +883,7 @@ impl Agent {
                 && self.last_task.ends_with(m.content.as_str())
         });
         self.calls_seen.clear();
+        self.recent_calls.clear();
         let todos = self
             .ctx
             .todos
@@ -1174,6 +1215,22 @@ impl Agent {
         text.hash(&mut h);
         let hash = h.finish();
         let key = format!("{name} {args}");
+        let mut kh = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut kh);
+        self.recent_calls.push(kh.finish());
+        if self.recent_calls.len() > 2 * MAX_CYCLE {
+            self.recent_calls.remove(0);
+        }
+        if let Some(p) = cycle_period(&self.recent_calls) {
+            // start over, so the same circle is pointed out again only after two more rounds
+            self.recent_calls.clear();
+            self.totals.repeats += 1;
+            self.log.write("cycle", json!({"tool": name, "period": p}));
+            return format!(
+                "{text}
+[Your last {p} tool calls are the same {p} calls, with the same arguments and in the                  same order, as the {p} before them: you are going in a circle. Stop repeating them. Work out                  why the result isn't changing and try something different, or finish and report what is left                  open.]"
+            );
+        }
         let e = self.calls_seen.entry(key).or_insert((0, hash));
         if e.1 != hash {
             *e = (0, hash);
@@ -1245,6 +1302,33 @@ pub fn summarize(name: &str, args: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cycle_period_finds_the_shortest_circle() {
+        assert_eq!(cycle_period(&[1, 2, 3, 1, 2, 3]), Some(3));
+        assert_eq!(cycle_period(&[9, 1, 2, 1, 2]), Some(2));
+        assert_eq!(cycle_period(&[1, 2, 3, 4, 1, 2, 3]), None);
+        assert_eq!(cycle_period(&[5, 5]), None);
+        assert_eq!(cycle_period(&[1, 2, 1, 3]), None);
+        let eight: Vec<u64> = (0..8).chain(0..8).collect();
+        assert_eq!(cycle_period(&eight), Some(8));
+    }
+
+    #[test]
+    fn nudge_turn_is_inside_the_budget() {
+        assert_eq!(nudge_turn(80, 0.75), Some(60));
+        assert_eq!(nudge_turn(60, 0.75), Some(45));
+        assert_eq!(nudge_turn(5, 0.75), Some(4));
+        assert_eq!(nudge_turn(4, 0.99), Some(3));
+        assert_eq!(nudge_turn(3, 0.75), None);
+        assert_eq!(nudge_turn(80, 0.0), None);
+        assert_eq!(nudge_turn(80, 1.0), None);
+    }
+
+    #[test]
+    fn turn_nudge_counts_down() {
+        assert!(turn_nudge(20, 80).starts_with("20 of your 80 turns are left."));
+    }
 
     #[test]
     fn summarize_read_write_edit() {

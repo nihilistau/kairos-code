@@ -530,3 +530,91 @@ async fn a_repeated_call_with_the_same_result_is_pointed_out() {
     assert!(last(4).contains("two") && !last(4).contains("exact call"));
     assert_eq!(a.totals.repeats, 1);
 }
+
+/// Runs seven shell calls and an answer on an 8-turn budget and returns, per request, the user notes after the task.
+async fn notes_per_request(nudge_at: f32) -> Vec<Vec<String>> {
+    let dir = tempfile::tempdir().unwrap();
+    let call = tool_call("shell", json!({"command": "echo ok"}), 900, 0);
+    let mut script = vec![call; 7];
+    script.push(answer("done", 950, 900));
+    let (url, seen) = serve(script).await;
+    let mut a = agent(
+        url,
+        dir.path(),
+        Mode::Default,
+        &["Shell(echo:*)"],
+        RunLog::none(),
+    );
+    a.cfg_max_turns(8);
+    a.cfg_turn_nudge_at(nudge_at);
+    let stop = a
+        .run("Say ok.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::Done);
+    let seen = seen.lock().unwrap();
+    seen.iter()
+        .map(|req| {
+            req["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|m| m["role"] == "user" && m["content"] != "Say ok.")
+                .map(|m| m["content"].as_str().unwrap().to_owned())
+                .collect()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_turn_nudge_goes_out_once_after_its_turn() {
+    let notes = notes_per_request(0.75).await;
+    assert_eq!(notes.len(), 8);
+    // turn 6 of 8 is the last before the note; request 7 is the first to carry it
+    assert!(notes[..6].iter().all(Vec::is_empty), "{notes:?}");
+    for n in &notes[6..] {
+        assert_eq!(n.len(), 1, "{notes:?}");
+        assert!(n[0].starts_with("2 of your 8 turns are left."), "{n:?}");
+    }
+}
+
+#[tokio::test]
+async fn no_turn_nudge_when_off() {
+    let notes = notes_per_request(0.0).await;
+    assert!(notes.iter().all(Vec::is_empty), "{notes:?}");
+}
+
+#[tokio::test]
+async fn going_in_a_circle_is_pointed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    let edit = |from: &str, to: &str| {
+        tool_call(
+            "edit",
+            json!({"path": "a.txt", "old_string": from, "new_string": to}),
+            900,
+            0,
+        )
+    };
+    let (url, seen) = serve(vec![
+        edit("one", "two"),
+        edit("two", "one"),
+        edit("one", "two"),
+        edit("two", "one"),
+        answer("Done.", 950, 900),
+    ])
+    .await;
+    let mut a = agent(url, dir.path(), Mode::AcceptEdits, &[], RunLog::none());
+    a.run("Go.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    let last = |i: usize| -> String {
+        seen[i]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(!last(3).contains("circle"), "{}", last(3));
+    assert!(last(4).contains("last 2 tool calls"), "{}", last(4));
+}
