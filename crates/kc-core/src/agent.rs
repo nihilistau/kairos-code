@@ -4,7 +4,7 @@
 //! deliberate and rare event that replaces history with a summary.
 
 use crate::instructions::Instructions;
-use crate::permissions::{Policy, Verdict, suggest_rule};
+use crate::permissions::{Decision, Policy, Verdict, suggest_rule};
 use crate::runlog::RunLog;
 use crate::session::SessionStore;
 use crate::slots::SlotManager;
@@ -51,6 +51,9 @@ pub struct Config {
     /// After this fraction of `max_turns`, tell the agent once how many turns are left. 0 is off; teams
     /// turn it on, solo runs leave it off.
     pub turn_nudge_at: f32,
+    /// Writes outside this folder (relative to the project root) are refused: a team's orchestrator keeps
+    /// to `.kc/` and sends code changes to workers. None: no limit beyond the permissions.
+    pub writes_under: Option<std::path::PathBuf>,
 }
 
 impl Config {
@@ -95,6 +98,7 @@ impl Default for Config {
             instructions: None,
             role_note: None,
             turn_nudge_at: 0.0,
+            writes_under: None,
         }
     }
 }
@@ -527,6 +531,28 @@ impl Agent {
 
     pub fn cfg_turn_nudge_at(&mut self, at: f32) {
         self.cfg.turn_nudge_at = at;
+    }
+
+    pub fn cfg_writes_under(&mut self, dir: Option<std::path::PathBuf>) {
+        self.cfg.writes_under = dir;
+    }
+
+    /// Why a write falls outside `writes_under`, if it does.
+    fn outside_scope(&self, tool: &dyn Tool, args: &Value) -> Option<String> {
+        let dir = self.cfg.writes_under.as_ref()?;
+        if tool.access() != kc_tools::Access::Write {
+            return None;
+        }
+        let path = tool.subject(args)?;
+        let root = &self.policy.root;
+        let full = kc_tools::normalize(&root.join(&path));
+        if full.starts_with(kc_tools::normalize(&root.join(dir))) {
+            return None;
+        }
+        Some(format!(
+            "you write only under {}: give code changes to a worker with delegate (or send its work back              with notes) instead of making them yourself",
+            dir.display()
+        ))
     }
 
     pub fn config(&self) -> &Config {
@@ -1099,7 +1125,10 @@ impl Agent {
             self.totals.tool_errors += 1;
             return format!("error: no tool named {name:?}");
         };
-        let decision = self.policy.check(tool.as_ref(), args);
+        let decision = match self.outside_scope(tool.as_ref(), args) {
+            Some(why) => Decision::new(Verdict::Deny, why),
+            None => self.policy.check(tool.as_ref(), args),
+        };
         self.log.write(
             "permission",
             json!({"tool": name, "args": args, "decision": decision}),

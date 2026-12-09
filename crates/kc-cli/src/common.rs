@@ -450,6 +450,7 @@ impl TeamArgs {
         })?;
         agent.id = "orchestrator".into();
         agent.cfg_turn_nudge_at(kc_core::team::TEAM_NUDGE_AT);
+        agent.cfg_writes_under(Some(kc_core::team::ORCHESTRATOR_WRITES.into()));
         agent.set_spend(spend.clone());
         if let Some(m) = slots.for_backend(agent.backend()) {
             agent.set_slots(m);
