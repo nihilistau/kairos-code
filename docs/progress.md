@@ -747,3 +747,20 @@
 - T2: a circle of 2–12 calls that repeats, same arguments in the same order, now gets a note on its last
   result. Applies to solo runs too, like the repeated-call note.
 - Next: rerun the team arm with T2.
+
+## 2026-12-10 — T2 run; the scorer counts a hung run
+
+- Team arm on the engine with T1 and T2: **21/75** (edge cases 26/74) in 7758 s, 142 requests. The
+  orchestrator delegated to one worker and then did most of the evaluator itself, running out of its 60
+  turns mid-fix. The code it left hangs on one of the hidden tests: pytest got through 59 of 75 (21
+  passed, 38 failed) before the 600 s kill. The circle note fired once (in the worker), the budget note
+  once each.
+- The scorer read only pytest's summary line, so the hung run first scored 0/75. It now writes a note to
+  `_score.txt` when it kills the tests and falls back to the progress marks (`.`, `F`, `E`) printed so
+  far; `results.csv` has the corrected 21.
+- Three engine team runs: 70/75 (no T1), 74/75 (T1), 21/75 (T1+T2). Two llama-server team runs: 75 and
+  69. A single team run says little: the orchestrator's choices (seven workers, two, one and doing the
+  work itself) swing the result more than anything measured here. T1 and T2 stay in as harness hygiene,
+  with tests, but there is no measured gain to claim for them yet.
+- Next: the team arm needs several runs per change to say anything. Before spending GPU hours on that,
+  look at the orchestrator's choices: when it codes itself instead of delegating, it runs out of turns.
