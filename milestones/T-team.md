@@ -18,3 +18,17 @@ workers did real work to the end: more edge-case scripts, more tests, nothing th
 Done when: unit tests cover the note and the nudge (sent once, at the right turn, not when off); the team
 arm on the engine is rerun and its requests, wall time and score are in `docs/progress.md` next to the
 12-09 run.
+
+## T2 — Point out a circle of calls
+
+The T1 rerun (74/75, 5445 s, 222 requests) still had both workers at their 80-turn cap. Worker w1 spent its
+last 30 turns in an exact 8-call circle (edit, run a scratch script, read twice, write a trace script, run
+it, edit…) with the same output lengths each round. The repeated-call note didn't fire, because the edits
+changed what the reads returned.
+
+- When the newest p calls (2 ≤ p ≤ 12) are the p before them again (same tools, same arguments, same order),
+  the last result gets a note: you are going in a circle; find out why the result isn't changing and try
+  something else, or finish and report. Counted under repeats, logged as `cycle`.
+- The window starts over after a note, so the same circle is pointed out again only after two more rounds.
+
+Done when: unit tests for the period finder, a loop test that sees the note, and a team rerun recorded.

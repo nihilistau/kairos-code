@@ -12,6 +12,8 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 - **Team agents know their turn budget.** A worker's note gives its turns and tells it to stop once the
   brief's check passes; at three quarters of the budget, workers and the orchestrator get one note with the
   turns left. Solo runs are unchanged.
+- **Circles of tool calls are pointed out.** When the newest 2–12 calls repeat the ones before them with the
+  same arguments, the agent is told it is going in a circle.
 
 ## 0.2.0 — 2026-12-09 — The engine is the default
 - Engine track E1: Qwen4-35B-A3B runs in kairos-code-engine (`tools/qwen4`, CPU reference and CUDA decoder),

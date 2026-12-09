@@ -293,6 +293,8 @@ pub struct Agent {
     last_task: String,
     /// Tool calls since the last compaction: call (name and arguments) to (times, hash of the result).
     calls_seen: std::collections::HashMap<String, (u32, u64)>,
+    /// Hashes of the newest calls (name and arguments), for spotting a run going in a circle.
+    recent_calls: Vec<u64>,
 }
 
 /// Below this many free tokens the loop stops instead of sending another request.
@@ -314,6 +316,16 @@ pub fn turn_nudge(left: u32, max_turns: u32) -> String {
     format!(
         "{left} of your {max_turns} turns are left. Finish what the task asks: run its check, fix what fails, then          stop and give your final answer. Don't start work the task didn't ask for."
     )
+}
+
+/// The longest circle of calls the agent is told about.
+const MAX_CYCLE: usize = 12;
+
+/// The length of a circle the newest calls close: the smallest p (2 to `MAX_CYCLE`) whose last p calls
+/// are the p before them again, in order. A single call made twice is `note_repeat`'s business.
+pub fn cycle_period(calls: &[u64]) -> Option<usize> {
+    let n = calls.len();
+    (2..=MAX_CYCLE).find(|&p| n >= 2 * p && calls[n - p..] == calls[n - 2 * p..n - p])
 }
 
 const EMPTY_TURN_NUDGE: &str = "Your last turn ended with no answer and no tool call. Carry on with the task: \
@@ -413,6 +425,7 @@ impl Agent {
             auto_compact_off: false,
             last_task: String::new(),
             calls_seen: Default::default(),
+            recent_calls: Vec::new(),
         }
     }
 
@@ -870,6 +883,7 @@ impl Agent {
                 && self.last_task.ends_with(m.content.as_str())
         });
         self.calls_seen.clear();
+        self.recent_calls.clear();
         let todos = self
             .ctx
             .todos
@@ -1201,6 +1215,22 @@ impl Agent {
         text.hash(&mut h);
         let hash = h.finish();
         let key = format!("{name} {args}");
+        let mut kh = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut kh);
+        self.recent_calls.push(kh.finish());
+        if self.recent_calls.len() > 2 * MAX_CYCLE {
+            self.recent_calls.remove(0);
+        }
+        if let Some(p) = cycle_period(&self.recent_calls) {
+            // start over, so the same circle is pointed out again only after two more rounds
+            self.recent_calls.clear();
+            self.totals.repeats += 1;
+            self.log.write("cycle", json!({"tool": name, "period": p}));
+            return format!(
+                "{text}
+[Your last {p} tool calls are the same {p} calls, with the same arguments and in the                  same order, as the {p} before them: you are going in a circle. Stop repeating them. Work out                  why the result isn't changing and try something different, or finish and report what is left                  open.]"
+            );
+        }
         let e = self.calls_seen.entry(key).or_insert((0, hash));
         if e.1 != hash {
             *e = (0, hash);
@@ -1272,6 +1302,17 @@ pub fn summarize(name: &str, args: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cycle_period_finds_the_shortest_circle() {
+        assert_eq!(cycle_period(&[1, 2, 3, 1, 2, 3]), Some(3));
+        assert_eq!(cycle_period(&[9, 1, 2, 1, 2]), Some(2));
+        assert_eq!(cycle_period(&[1, 2, 3, 4, 1, 2, 3]), None);
+        assert_eq!(cycle_period(&[5, 5]), None);
+        assert_eq!(cycle_period(&[1, 2, 1, 3]), None);
+        let eight: Vec<u64> = (0..8).chain(0..8).collect();
+        assert_eq!(cycle_period(&eight), Some(8));
+    }
 
     #[test]
     fn nudge_turn_is_inside_the_budget() {

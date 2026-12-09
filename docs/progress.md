@@ -732,3 +732,18 @@
   brief's check passes. At three quarters of its turns (`TEAM_NUDGE_AT`) it gets one note with the turns
   left; the orchestrator of a team gets the same. Solo runs don't, so the staged arm stays comparable.
 - Next: rerun the team arm on the engine with T1 and compare requests, wall time and score.
+
+## 2026-12-09 — T1 measured; T2: circles of calls
+
+- Team arm on the engine with T1: **74/75** (edge cases 70/74) in **5445 s**, 222 requests, 87k generated
+  (prefill 924 s, decode 4450 s). Against the 12-09 16:44 run: score up from 70, wall time down 66%, requests
+  down 61%. That is in the llama-server team range (69–75/75, 4217–5431 s, 148–161 requests). The
+  orchestrator used two workers this time instead of seven, so part of the gain is its own choice.
+- Both workers still ran to 80 turns and the orchestrator to 60. Worker w1's last 30 turns were an exact
+  8-call circle repeating with identical output lengths. The engine's sampler is not the cause: it seeds from
+  the clock per request and applies llama.cpp's order (top-k, top-p, min-p, then temperature). The model was
+  low-entropy in that spot, and nothing in the history said so: the edits changed the reads, so the
+  repeated-call note stayed quiet.
+- T2: a circle of 2–12 calls that repeats, same arguments in the same order, now gets a note on its last
+  result. Applies to solo runs too, like the repeated-call note.
+- Next: rerun the team arm with T2.
