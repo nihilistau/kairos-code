@@ -48,6 +48,9 @@ pub struct Config {
     pub instructions: Option<Instructions>,
     /// What this agent is for in a team (orchestrator, worker, reviewer), added to the system prompt.
     pub role_note: Option<String>,
+    /// After this fraction of `max_turns`, tell the agent once how many turns are left. 0 is off; teams
+    /// turn it on, solo runs leave it off.
+    pub turn_nudge_at: f32,
 }
 
 impl Config {
@@ -91,6 +94,7 @@ impl Default for Config {
             compact_at: DEFAULT_COMPACT_AT,
             instructions: None,
             role_note: None,
+            turn_nudge_at: 0.0,
         }
     }
 }
@@ -299,6 +303,19 @@ const SUMMARY_MAX: u32 = 2048;
 /// compaction threshold, so the result is well under it.
 const TAIL_TOKENS: u64 = 8000;
 
+/// The turn after which the budget note goes out, if any: `at` of the way through, never the last turn.
+pub fn nudge_turn(max_turns: u32, at: f32) -> Option<u32> {
+    (at > 0.0 && at < 1.0 && max_turns >= 4)
+        .then(|| ((max_turns as f32 * at).ceil() as u32).clamp(1, max_turns - 1))
+}
+
+/// The budget note: how many turns are left and what to do with them.
+pub fn turn_nudge(left: u32, max_turns: u32) -> String {
+    format!(
+        "{left} of your {max_turns} turns are left. Finish what the task asks: run its check, fix what fails, then          stop and give your final answer. Don't start work the task didn't ask for."
+    )
+}
+
 const EMPTY_TURN_NUDGE: &str = "Your last turn ended with no answer and no tool call. Carry on with the task: \
 call a tool, or if the task is done, give your final answer.";
 
@@ -493,6 +510,10 @@ impl Agent {
 
     pub fn cfg_max_turns(&mut self, n: u32) {
         self.cfg.max_turns = n;
+    }
+
+    pub fn cfg_turn_nudge_at(&mut self, at: f32) {
+        self.cfg.turn_nudge_at = at;
     }
 
     pub fn config(&self) -> &Config {
@@ -749,6 +770,12 @@ impl Agent {
                         .await
                 };
                 self.push(Message::tool_result(call.id, result));
+            }
+            if nudge_turn(self.cfg.max_turns, self.cfg.turn_nudge_at) == Some(*turns) {
+                let note = turn_nudge(self.cfg.max_turns - *turns, self.cfg.max_turns);
+                self.log
+                    .write("nudge", json!({"turn": *turns, "text": note}));
+                self.push(Message::user(note));
             }
         })
     }
@@ -1245,6 +1272,22 @@ pub fn summarize(name: &str, args: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn nudge_turn_is_inside_the_budget() {
+        assert_eq!(nudge_turn(80, 0.75), Some(60));
+        assert_eq!(nudge_turn(60, 0.75), Some(45));
+        assert_eq!(nudge_turn(5, 0.75), Some(4));
+        assert_eq!(nudge_turn(4, 0.99), Some(3));
+        assert_eq!(nudge_turn(3, 0.75), None);
+        assert_eq!(nudge_turn(80, 0.0), None);
+        assert_eq!(nudge_turn(80, 1.0), None);
+    }
+
+    #[test]
+    fn turn_nudge_counts_down() {
+        assert!(turn_nudge(20, 80).starts_with("20 of your 80 turns are left."));
+    }
 
     #[test]
     fn summarize_read_write_edit() {

@@ -449,6 +449,7 @@ impl TeamArgs {
             tools: agent.extra_tools().to_vec(),
         })?;
         agent.id = "orchestrator".into();
+        agent.cfg_turn_nudge_at(kc_core::team::TEAM_NUDGE_AT);
         agent.set_spend(spend.clone());
         if let Some(m) = slots.for_backend(agent.backend()) {
             agent.set_slots(m);

@@ -707,3 +707,28 @@
 - Next: the engine track is done. Remaining ideas: expert prefetch from the router logits (about 12
   misses per token at 128k), and the copy-during-compute variation if it shows up anywhere that
   matters.
+
+## 2026-12-09 — 0.2.0 tagged; team arm on the engine; T1: workers know their budget
+
+- Released 0.2.0 (tag `v0.2.0` on main): the engine is the default local profile.
+- Team arm on the engine (orchestrator and workers both `qwen4-35b-engine`, subagents parked in engine
+  slot files): **70/75** (edge cases 64/74) in **15854 s**.
+
+  | Run | Score | Edge | Wall | Requests | Generated | Prefill | Decode |
+  |---|---|---|---|---|---|---|---|
+  | llama-server team (12-07 22:14) | 75/75 | 64/74 | 4217 s | 148 | 71k | 715 s | 3411 s |
+  | llama-server team (12-08 01:21) | 69/75 | 64/74 | 5431 s | 161 | 92k | 495 s | 4710 s |
+  | engine team (12-09 16:44) | 70/75 | 64/74 | 15854 s | 563 | 215k | 2905 s | 11530 s |
+
+  Six of the seven workers ran to their 80-turn cap and the orchestrator to its 60. Their late turns were
+  real work, just not asked for: more edge-case scratch scripts, more tests. The 5 failures: `#NAME?`,
+  `#REF!` for `=AAA1`, a cycle's dependents, `1e+20` formatting and the 2 s big-sum timing.
+- Parking is not the cause. 375 handovers: 370 saves in 244 s and 367 restores in 168 s (about 0.5 s
+  each, 209 MB for an 11k-token slot), 3% of the run. A round-trip check on the engine (prompt A, save,
+  a longer prompt B, restore, continue A for 300 greedy tokens; serial staging on) gave a continuation
+  identical to never parking, and so did parking twice with B growing in between. Sampling settings are
+  the same as llama-server's.
+- T1 (`milestones/T-team.md`): a subagent's note now says how many turns it has and that it stops once the
+  brief's check passes. At three quarters of its turns (`TEAM_NUDGE_AT`) it gets one note with the turns
+  left; the orchestrator of a team gets the same. Solo runs don't, so the staged arm stays comparable.
+- Next: rerun the team arm on the engine with T1 and compare requests, wall time and score.

@@ -7,6 +7,12 @@ Versioning: each finished milestone is a `0.0.x` release, tagged on `main` when 
 M8 = 0.0.9). `0.1.0` is the first public cut, at the end of the plan, with READMEs. After that, minor versions
 for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
+## Unreleased
+
+- **Team agents know their turn budget.** A worker's note gives its turns and tells it to stop once the
+  brief's check passes; at three quarters of the budget, workers and the orchestrator get one note with the
+  turns left. Solo runs are unchanged.
+
 ## 0.2.0 — 2026-12-09 — The engine is the default
 - Engine track E1: Qwen4-35B-A3B runs in kairos-code-engine (`tools/qwen4`, CPU reference and CUDA decoder),
   matching llama.cpp's logits within its own CPU/GPU spread; decode 32.7 tok/s on the RTX 2060.
