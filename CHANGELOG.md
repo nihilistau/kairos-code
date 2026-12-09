@@ -16,6 +16,8 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
   same arguments, the agent is told it is going in a circle.
 - **`kc eval` scores a run whose tests hang.** When pytest is killed after 600 s, the score comes from the
   progress marks it printed instead of 0.
+- **A team's orchestrator delegates its code changes.** Its writes outside `.kc/` are refused with a note to
+  hand the change to a worker.
 
 ## 0.2.0 — 2026-12-09 — The engine is the default
 - Engine track E1: Qwen4-35B-A3B runs in kairos-code-engine (`tools/qwen4`, CPU reference and CUDA decoder),

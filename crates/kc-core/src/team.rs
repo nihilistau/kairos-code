@@ -64,8 +64,12 @@ write them to .kc/plan.md: one line per task with its owner and an acceptance ch
 with `delegate`: a self-contained brief (the worker sees nothing of this conversation) and the files in scope. \
 Leave max_turns out unless the piece is small: a worker that runs out stops mid-task. Workers share this project folder and run one at a time on the local model. Answer their questions \
 with `reply`. Check each result yourself or delegate a check to a `reviewer` against the acceptance check, send \
-work back with notes if it fails, and tick the task in .kc/plan.md when it passes. Do small edits yourself when \
-delegating would cost more. Finish with a short summary.";
+work back with notes if it fails, and tick the task in .kc/plan.md when it passes. You write only under .kc/ \
+(the plan, notes): every change to the project's code or tests goes to a worker, even a one-line fix. Finish \
+with a short summary.";
+
+/// The one folder, under the project root, a team's orchestrator may write to.
+pub const ORCHESTRATOR_WRITES: &str = ".kc";
 
 /// Sent to a subagent that ran out of turns, tokens or context, for its last word.
 pub const HANDOVER_PROMPT: &str = "You are out of budget and must stop now; do not call tools. Write your report \

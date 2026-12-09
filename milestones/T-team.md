@@ -32,3 +32,16 @@ changed what the reads returned.
 - The window starts over after a note, so the same circle is pointed out again only after two more rounds.
 
 Done when: unit tests for the period finder, a loop test that sees the note, and a team rerun recorded.
+
+## T3 — The orchestrator delegates its code changes
+
+In the T1 and T2 runs the orchestrator made 23 and 27 edits of its own; in the T2 run it ran out of its 60
+turns mid-fix and left code that hangs a hidden test. In the first run it made none and its workers did
+the work.
+
+- In a team, the orchestrator's writes outside `.kc/` are refused, with a note to delegate the change
+  instead. Its note says the same: every change to code or tests goes to a worker, even a one-line fix.
+- Shell commands are not limited: it still runs the tests to check a worker's result.
+
+Done when: a loop test shows writes outside the folder refused (including a `..` escape) and writes
+inside allowed; three team runs on the engine are recorded against the earlier three (70, 74, 21).

@@ -592,3 +592,13 @@ fallback profile, because it runs models the engine does not (anything but Qwen4
 regression in the engine should not leave kc without a local model. The first engine eval, before the
 fix, scored 71/75 with tool-call loops. One eval is a thin sample at temperature 0.6, so the switch is
 revisited if later evals drop.
+
+## 2026-12-10 — A team's orchestrator writes only under `.kc/`
+
+The orchestrator note used to allow small edits "when delegating would cost more". On the local model that
+turned into the orchestrator coding: 23 and 27 edits in two of three engine team runs, and in one it spent
+its 60 turns that way and left broken code. Its turns are the scarce ones (one context holding the whole
+plan), so code changes go to workers, whose contexts are fresh. The limit is enforced in the agent
+(`Config::writes_under`), not only asked for in the note, because the note alone already said "small"
+and was not followed. Shell stays open so it can run the tests; a write through the shell is possible but
+was not what the runs showed. Revisit if runs show the orchestrator stuck on fixes it could not hand off.

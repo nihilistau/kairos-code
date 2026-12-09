@@ -618,3 +618,44 @@ async fn going_in_a_circle_is_pointed_out() {
     assert!(!last(3).contains("circle"), "{}", last(3));
     assert!(last(4).contains("last 2 tool calls"), "{}", last(4));
 }
+
+#[tokio::test]
+async fn writes_outside_the_scope_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, seen) = serve(vec![
+        tool_call("write", json!({"path": "a.txt", "content": "x\n"}), 900, 0),
+        tool_call(
+            "write",
+            json!({"path": ".kc/plan.md", "content": "- a\n"}),
+            900,
+            0,
+        ),
+        tool_call(
+            "write",
+            json!({"path": ".kc/../b.txt", "content": "x\n"}),
+            900,
+            0,
+        ),
+        answer("Done.", 950, 900),
+    ])
+    .await;
+    let mut a = agent(url, dir.path(), Mode::AcceptEdits, &[], RunLog::none());
+    a.cfg_writes_under(Some(".kc".into()));
+    a.run("Go.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    let last = |i: usize| -> String {
+        seen[i]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(last(1).contains("write only under .kc"), "{}", last(1));
+    assert!(!last(2).contains("write only under"), "{}", last(2));
+    assert!(last(3).contains("write only under .kc"), "{}", last(3));
+    assert!(!dir.path().join("a.txt").exists());
+    assert!(!dir.path().join("b.txt").exists());
+    assert!(dir.path().join(".kc/plan.md").is_file());
+    assert_eq!(a.totals.refused, 2);
+}
