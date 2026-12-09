@@ -14,6 +14,8 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
   turns left. Solo runs are unchanged.
 - **Circles of tool calls are pointed out.** When the newest 2–12 calls repeat the ones before them with the
   same arguments, the agent is told it is going in a circle.
+- **`kc eval` scores a run whose tests hang.** When pytest is killed after 600 s, the score comes from the
+  progress marks it printed instead of 0.
 
 ## 0.2.0 — 2026-12-09 — The engine is the default
 - Engine track E1: Qwen4-35B-A3B runs in kairos-code-engine (`tools/qwen4`, CPU reference and CUDA decoder),
