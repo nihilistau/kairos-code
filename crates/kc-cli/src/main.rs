@@ -2,6 +2,7 @@ mod admin;
 mod common;
 mod dashboard;
 mod eval;
+mod know;
 mod run;
 mod serve;
 mod tui;
@@ -47,6 +48,12 @@ enum Cmd {
     Dashboard(dashboard::DashboardArgs),
     /// List the model profiles kc can use, where each comes from, and whether its key is there.
     Profiles(ProfilesArgs),
+    /// List the skills the agent can load, and where kc looks for them.
+    Skills(know::SkillsArgs),
+    /// List the project's and user's memory files, or print one.
+    Memory(know::MemoryArgs),
+    /// Print the project notebook (.kc/notes.md), or add an entry to it.
+    Notes(know::NotesArgs),
     /// Check whether a newer kc has been released.
     Update,
     /// List this project's saved sessions.
@@ -118,6 +125,9 @@ fn main() -> ExitCode {
         Some(Cmd::Profiles(a)) => admin::profiles(a.json),
         Some(Cmd::Dashboard(a)) => dashboard::dashboard(a),
         Some(Cmd::Update) => admin::update(),
+        Some(Cmd::Skills(a)) => know::skills(a),
+        Some(Cmd::Memory(a)) => know::memory(a),
+        Some(Cmd::Notes(a)) => know::notes(a),
         Some(Cmd::Ask(a)) => rt.block_on(ask(a)),
         Some(Cmd::Run(a)) => rt.block_on(run::run(a)),
         Some(Cmd::Eval(a)) => rt.block_on(eval::eval(a)),

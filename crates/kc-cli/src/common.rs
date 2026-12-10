@@ -444,6 +444,7 @@ impl TeamArgs {
             slots: slots.clone(),
             approver,
             instructions: agent.config().instructions.clone(),
+            knowledge: agent.config().knowledge.clone(),
             events,
             compact_at: agent.config().compact_at,
             tools: agent.extra_tools().to_vec(),

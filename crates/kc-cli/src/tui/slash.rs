@@ -17,6 +17,9 @@ pub const HELP: &str = "\
 /compact                summarise the conversation now to free context
 /status                 tokens, cache, time and tool counts for this session
 /sessions               this project's saved sessions
+/skills                 skills the agent can load
+/memory                 memory files (project and user)
+/note TEXT              add an entry to the project notebook (.kc/notes.md); /note alone shows it
 /resume N|ID            switch to a saved session
 /clear                  start a new session
 /expand                 show tool output and diffs in full (also ctrl+o)
@@ -36,6 +39,10 @@ fn needs_idle(cmd: &str) -> bool {
             | "/exit"
             | "/permissions"
             | "/sessions"
+            | "/skills"
+            | "/memory"
+            | "/note"
+            | "/notes"
             | "/status"
             | "/export"
     )
@@ -99,6 +106,7 @@ pub fn run(app: &mut App, line: &str) {
             }
             app.info(out);
         }
+        "/skills" | "/memory" | "/note" | "/notes" => knowledge(app, cmd, rest),
         "/resume" => match find_session(&app.root, (!rest.is_empty()).then_some(rest)) {
             Ok(path) => {
                 if let Err(e) = app.load(&path) {
@@ -116,6 +124,29 @@ pub fn run(app: &mut App, line: &str) {
             }
         }
         _ => app.warn(format!("unknown command {cmd}; /help lists them")),
+    }
+}
+
+/// Read at the time of asking, so a skill or memory file written since the session began shows up here
+/// (the agent itself sees it from the next session on).
+fn knowledge(app: &mut App, cmd: &str, rest: &str) {
+    let user = settings::Settings::user_dir();
+    let k = kc_core::knowledge::Knowledge::load(&app.root, user.as_deref());
+    match cmd {
+        "/skills" => app.info(
+            crate::know::skills_view(&app.root, &k)
+                .trim_end()
+                .to_owned(),
+        ),
+        "/memory" => app.info(crate::know::memory_view(&k).trim_end().to_owned()),
+        _ if rest.is_empty() => match std::fs::read_to_string(&k.notes) {
+            Ok(t) if !t.trim().is_empty() => app.info(t.trim_end().to_owned()),
+            _ => app.info(format!("{} is empty", k.notes.display())),
+        },
+        _ => match kc_core::knowledge::add_note(&k.notes, "user", rest) {
+            Ok(()) => app.info(format!("added to {}", k.notes.display())),
+            Err(e) => app.error(e),
+        },
     }
 }
 

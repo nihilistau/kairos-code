@@ -49,6 +49,9 @@ fn rule_names(tool: &str) -> Vec<String> {
         "shell" => &["Shell"],
         "fetch" => &["Fetch"],
         "todo" => &["Todo"],
+        "skill" => &["Skill"],
+        "memory" => &["Memory"],
+        "notes" => &["Notes"],
         // `Screen(app)` lets the agent look at an app; `Desktop(app)` lets it act on it, and look too.
         "desktop_windows" | "desktop_tree" | "desktop_look" => &["Screen", "Desktop"],
         "desktop_act" | "desktop_launch" => &["Desktop"],

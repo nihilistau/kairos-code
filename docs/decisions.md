@@ -624,3 +624,19 @@ Edge's engine and comes with Windows 10/11, so the window gets the same Chromium
 included where Edge has it. The dependency is Windows-only: on Linux `kc room` opens a browser tab, so
 the Linux build needs no WebKitGTK. If the app later needs a tray icon, global hotkeys or an installer,
 moving to Tauri proper is a wrapper around the same page.
+
+## 2026-12-10 — Skills, memory and notes are files, read once per session
+
+M9 gives the agent skills, memory and a notebook, all as plain files (principle 4). Skills use Claude Code's
+layout (a folder with a `SKILL.md` and front matter), so the skills already written for Claude Code work as
+they are, and `.claude/skills/` is searched alongside `.kc/skills/`. Only one line per skill goes into the
+system prompt and the body loads through the `skill` tool, because every token of the fixed prefix is
+prefilled at about 300 tok/s on the first request of every run; the index is capped at about 600 tokens and
+each `MEMORY.md` at about 800. Both are read when a session starts and never re-rendered (the prefix is
+append-only); a memory the agent writes mid-session is in the file for the next session and in its own tool
+result for this one. The tools are `Internal`: they touch only kc's own folders (`.kc/memory`, `.kc/notes.md`,
+`~/.kairos-code/memory`, read-only skill folders, with paths that leave them refused), so they work in plan
+mode and don't prompt; a `deny` rule on `Memory`, `Notes` or `Skill` turns one off. `memory` and `notes`
+add about 300 tokens to the prefix (792 to 1090 in an empty project), paid once per session. `kc eval` leaves
+all of it out so a score doesn't depend on one machine's home folder. `KC_SKILLS_DIRS` and `KC_MEMORY_DIR`
+are the hooks for Kairos to share its skills and memory without kc depending on Kairos (principle 6).

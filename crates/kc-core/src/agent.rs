@@ -46,6 +46,8 @@ pub struct Config {
     pub compact_at: f32,
     /// Project instructions, added to the system prompt.
     pub instructions: Option<Instructions>,
+    /// The skill index and memory indexes (`knowledge::Knowledge::prompt`), added to the system prompt.
+    pub knowledge: Option<String>,
     /// What this agent is for in a team (orchestrator, worker, reviewer), added to the system prompt.
     pub role_note: Option<String>,
     /// After this fraction of `max_turns`, tell the agent once how many turns are left. 0 is off; teams
@@ -96,6 +98,7 @@ impl Default for Config {
             keep_reasoning: false,
             compact_at: DEFAULT_COMPACT_AT,
             instructions: None,
+            knowledge: None,
             role_note: None,
             turn_nudge_at: 0.0,
             writes_under: None,
@@ -345,6 +348,7 @@ the summary only, as plain text, in under 400 words. Do not call tools.";
 pub fn system_prompt(
     ctx: &Ctx,
     instructions: Option<&Instructions>,
+    knowledge: Option<&str>,
     role_note: Option<&str>,
 ) -> String {
     let os = if cfg!(windows) {
@@ -383,6 +387,10 @@ pub fn system_prompt(
             i.file, i.text
         ));
     }
+    if let Some(k) = knowledge {
+        s.push_str("\n\n");
+        s.push_str(k);
+    }
     s
 }
 
@@ -403,6 +411,7 @@ impl Agent {
         let messages = vec![Message::system(system_prompt(
             &ctx,
             cfg.instructions.as_ref(),
+            cfg.knowledge.as_deref(),
             cfg.role_note.as_deref(),
         ))];
         Self {
@@ -1427,7 +1436,7 @@ mod tests {
     #[test]
     fn system_prompt_without_instructions() {
         let ctx = Ctx::new("/tmp/project");
-        let prompt = system_prompt(&ctx, None, None);
+        let prompt = system_prompt(&ctx, None, None, None);
         assert!(prompt.contains("Kairos Code"));
         assert!(prompt.contains("/tmp/project"));
         assert!(prompt.contains("todo list"));
@@ -1441,11 +1450,25 @@ mod tests {
             file: "KAIROS.md".into(),
             text: "Use tabs for indentation.".into(),
         };
-        let prompt = system_prompt(&ctx, Some(&inst), None);
+        let prompt = system_prompt(&ctx, Some(&inst), None, None);
         assert!(prompt.contains("Kairos Code"));
         assert!(prompt.contains("/home/user/proj"));
         assert!(prompt.contains("Project instructions (from KAIROS.md)"));
         assert!(prompt.contains("Use tabs for indentation."));
+    }
+
+    #[test]
+    fn system_prompt_with_knowledge_after_instructions() {
+        let ctx = Ctx::new("/p");
+        let inst = Instructions {
+            file: "KAIROS.md".into(),
+            text: "Tabs.".into(),
+        };
+        let prompt = system_prompt(&ctx, Some(&inst), Some("Skills (...):\n- a: b"), None);
+        assert!(
+            prompt.ends_with("Tabs.\n\nSkills (...):\n- a: b"),
+            "{prompt}"
+        );
     }
 
     /// What a tool asked the vision model for lands in the run's totals, and `add` carries it into the

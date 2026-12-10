@@ -88,7 +88,16 @@ fn build(
     let max_turns = spec
         .max_turns
         .map_or(args.max_turns, |m| m.min(args.max_turns));
-    let (p, mut agent) = build_agent(&root, &model, policy, max_turns, None, RunLog::none(), None)?;
+    let (p, mut agent) = build_agent(
+        &root,
+        &model,
+        policy,
+        max_turns,
+        None,
+        RunLog::none(),
+        None,
+        true,
+    )?;
     agent.add_tools(&tools);
     agent.add_tools(&args.desktop.tools(&p));
     // Saved like any session, so `kc resume` can pick a task up by hand.

@@ -72,6 +72,7 @@ A Cargo workspace. Suggested crates — rename or merge as the work shows:
 | M6 | Computer use | Screenshot, UIA tree, click/type on Windows, gated by per-app permission; completes a scripted desktop task |
 | M7 | Blender + Godot | Agent builds a small Blender scene and a small Godot scene from a prompt, verified by render / headless run |
 | M8 | Polish | Packaging, docs, eval dashboard, the harness used to work on itself |
+| M9 | Skills, memory, notes | Skills load when relevant; a fact saved in one session is used in the next; a notebook shared with the user |
 
 ### Engine track (parallel)
 

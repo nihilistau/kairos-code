@@ -659,3 +659,118 @@ async fn writes_outside_the_scope_are_refused() {
     assert!(dir.path().join(".kc/plan.md").is_file());
     assert_eq!(a.totals.refused, 2);
 }
+
+/// Skills and memory reach the system prompt and tools, and the agent's own memory and notes are writable
+/// even in plan mode, which refuses every write to the project.
+#[tokio::test]
+async fn skills_memory_and_notes_through_the_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proj");
+    let skill = root.join(".kc/skills/release");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: release\ndescription: Cut a release\n---\nBump the version, then tag.",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join(".kc/memory")).unwrap();
+    std::fs::write(
+        root.join(".kc/memory/MEMORY.md"),
+        "- build.md: how to build",
+    )
+    .unwrap();
+    let know = kc_core::knowledge::Knowledge::load(&root, Some(&dir.path().join("home")));
+
+    let (url, seen) = serve(vec![
+        tool_call("skill", json!({"name": "release"}), 900, 0),
+        tool_call(
+            "memory",
+            json!({"action": "write", "name": "build", "content": "cargo build --release"}),
+            950,
+            900,
+        ),
+        tool_call(
+            "notes",
+            json!({"action": "add", "text": "Release plan ready."}),
+            1000,
+            950,
+        ),
+        tool_call(
+            "write",
+            json!({"path": "x.txt", "content": "x"}),
+            1050,
+            1000,
+        ),
+        answer("Planned.", 1100, 1050),
+    ])
+    .await;
+    // Built the way `build_agent` does: the prompt section at construction, the tools added after.
+    let backend = Backend::OpenAi(OpenAiCompat {
+        http: reqwest::Client::new(),
+        base_url: url,
+        model: "m".into(),
+        dialect: Dialect::LlamaServer,
+        key: None,
+    });
+    let mut settings = Settings::default();
+    settings.add_flags(Some(Mode::Plan), &[], &[], &[]).unwrap();
+    let policy = Policy {
+        settings,
+        root: root.clone(),
+        bypass_allowed: false,
+    };
+    let cfg = Config {
+        knowledge: know.prompt(),
+        max_tokens: Some(1000),
+        compact_at: 0.0,
+        ..Config::default()
+    };
+    let mut a = Agent::new(
+        backend,
+        kc_tools::Ctx::new(&root),
+        policy,
+        cfg,
+        RunLog::none(),
+    );
+    a.add_tools(&know.tools());
+    let stop = a
+        .run("Plan the release.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::Done);
+
+    let seen = seen.lock().unwrap();
+    let system = seen[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("- release: Cut a release"), "{system}");
+    assert!(system.contains("- build.md: how to build"));
+    let tools: Vec<&str> = seen[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap())
+        .collect();
+    for t in ["skill", "memory", "notes"] {
+        assert!(tools.contains(&t), "{tools:?}");
+    }
+    let results: Vec<&str> = a
+        .messages
+        .iter()
+        .filter(|m| m.role == Role::Tool)
+        .map(|m| m.content.as_str())
+        .collect();
+    assert!(
+        results[0].contains("Bump the version, then tag."),
+        "{results:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join(".kc/memory/build.md")).unwrap(),
+        "cargo build --release\n"
+    );
+    assert!(
+        std::fs::read_to_string(root.join(".kc/notes.md"))
+            .unwrap()
+            .contains("(kc): Release plan ready.")
+    );
+    assert!(results[3].contains("plan mode"), "{results:?}");
+    assert!(!root.join("x.txt").exists());
+}

@@ -25,6 +25,9 @@ core milestones. Some may move into the plan earlier. Add to this file freely.
 - Plans are living documents: agents update them as they go, the reviewer checks against them.
 
 ## Skills, memory, notes
+- First cut in M9 (`milestones/M9-skills-memory.md`): skill folders, memory folders with a `MEMORY.md` index,
+  and `.kc/notes.md`. Next: Kairos pointing `KC_SKILLS_DIRS` / `KC_MEMORY_DIR` at its own, and the room
+  showing memory and notes as panels.
 - Skills: folders of instructions and scripts the agent loads when relevant (Claude-style SKILL.md), shared
   between Kairos and Kairos Code.
 - Memory: durable facts about projects, preferences and past decisions, shared with Kairos's memory system.
