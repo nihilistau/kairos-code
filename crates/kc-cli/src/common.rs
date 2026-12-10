@@ -322,11 +322,11 @@ impl Printer {
 /// Orchestration flags, shared by `kc run`, `kc eval` and the TUI.
 #[derive(clap::Args, Clone, Default)]
 pub struct TeamArgs {
-    /// Profile for worker subagents. Turns orchestration on: the main agent becomes the orchestrator and gets
+    /// Profile for worker subagents, or `harness:<name>` for another harness (`kc harnesses`). Turns orchestration on: the main agent becomes the orchestrator and gets
     /// delegate / wait / reply / cancel.
     #[arg(long)]
     pub worker: Option<String>,
-    /// Profile for reviewer subagents (default: the worker's).
+    /// Profile (or `harness:<name>`) for reviewer subagents (default: the worker's).
     #[arg(long)]
     pub reviewer: Option<String>,
     /// Model requests per subagent.
@@ -411,9 +411,29 @@ impl TeamArgs {
         let Some(worker) = &self.worker else {
             return Ok(None);
         };
+        // `harness:NAME` is another harness; a bare name is a profile, else a harness of that name.
         let spec = |name: &str| -> Result<RoleSpec, Box<dyn std::error::Error>> {
+            let explicit = name.strip_prefix("harness:");
+            let found = match explicit {
+                Some(h) => Err(format!("no harness {h:?} (kc harnesses lists them)").into()),
+                None => profile::named(name).map_err(Box::<dyn std::error::Error>::from),
+            };
+            let (profile, harness) = match found {
+                Ok(p) => (p, None),
+                Err(e) => match kc_config::harness::named(explicit.unwrap_or(name), Some(root)) {
+                    Some(h) => {
+                        let h = h?;
+                        // The role runs no kc model; the profile only names it in summaries.
+                        let mut p = profile::named(profile::DEFAULT)?;
+                        p.name = format!("harness:{}", h.name);
+                        (p, Some(h))
+                    }
+                    None => return Err(e),
+                },
+            };
             Ok(RoleSpec {
-                profile: profile::named(name)?,
+                profile,
+                harness,
                 max_turns: self.worker_turns,
                 max_total_tokens: None,
                 wall: self

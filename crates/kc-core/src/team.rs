@@ -34,6 +34,8 @@ use tokio_util::sync::CancellationToken;
 #[derive(Clone)]
 pub struct RoleSpec {
     pub profile: Profile,
+    /// Another harness (Claude Code, pi…) that runs this role instead of a kc agent on `profile`.
+    pub harness: Option<kc_config::harness::Harness>,
     /// Model requests a subagent gets unless the brief asks for fewer.
     pub max_turns: u32,
     pub max_total_tokens: Option<u64>,
@@ -200,6 +202,9 @@ impl Team {
             .as_u64()
             .map_or(spec.max_turns, |m| (m as u32).min(spec.max_turns));
 
+        if let Some(h) = spec.harness.clone() {
+            return Ok(self.start_external(id, role, h, args, task, spec.wall));
+        }
         let backend = Backend::from_profile(&spec.profile).map_err(|e| e.to_string())?;
         let mut cfg = Config::from_profile(&spec.profile);
         cfg.max_turns = max_turns;
@@ -314,6 +319,72 @@ impl Team {
         Ok(id)
     }
 
+    /// A worker that is another harness: one process, no questions, its output is the report.
+    fn start_external(
+        self: &Arc<Self>,
+        id: String,
+        role: String,
+        h: kc_config::harness::Harness,
+        args: &Value,
+        task: &str,
+        wall: Option<Duration>,
+    ) -> String {
+        let mut brief = task.trim().to_owned();
+        if let Some(files) = args["files"].as_array().filter(|f| !f.is_empty()) {
+            let list: Vec<&str> = files.iter().filter_map(Value::as_str).collect();
+            brief.push_str(&format!("\n\nFiles in scope: {}", list.join(", ")));
+        }
+        self.mail("orchestrator", &id, "delegate", &brief);
+        let full = format!("{}\n\n{brief}", crate::harness::EXTERNAL_NOTE);
+        let cancel = CancellationToken::new();
+        if let Some(w) = wall {
+            let c = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(w).await;
+                c.cancel();
+            });
+        }
+        let (out_tx, out_rx) = mpsc::unbounded_channel();
+        let (reply_tx, _) = mpsc::unbounded_channel();
+        self.subs.lock().expect("subs lock").insert(
+            id.clone(),
+            Sub {
+                role,
+                profile: format!("harness:{}", h.name),
+                reply: reply_tx,
+                out: Arc::new(tokio::sync::Mutex::new(out_rx)),
+                cancel: cancel.clone(),
+                steer: Arc::default(),
+            },
+        );
+        let root = self.cfg.root.clone();
+        let scratch = self.cfg.dir.join("briefs");
+        let spend = self.cfg.spend.clone();
+        let mut log = RunLog::to_file(&self.cfg.dir.join(format!("{id}.jsonl"))).ok();
+        tokio::spawn(async move {
+            if let Some(l) = &mut log {
+                l.write(
+                    "external",
+                    json!({"harness": h.name, "command": h.command, "brief": full}),
+                );
+            }
+            let e = crate::harness::run(&h, &root, &full, &scratch, &cancel).await;
+            spend.add(e.totals.cost);
+            if let Some(l) = &mut log {
+                l.write(
+                    "stop",
+                    json!({"reason": e.stop, "report": e.text, "cost": e.totals.cost, "wall_s": e.totals.wall_s}),
+                );
+            }
+            let _ = out_tx.send(Out::Report {
+                text: e.text,
+                stop: e.stop,
+                totals: e.totals,
+            });
+        });
+        id
+    }
+
     /// The next question or the report from `id`. Progress notes that arrive first are included.
     async fn wait(&self, id: &str, cancel: &CancellationToken) -> Result<String, String> {
         let out = {
@@ -374,6 +445,11 @@ impl Team {
         let s = subs
             .get(id)
             .ok_or_else(|| format!("no running subagent {id:?}"))?;
+        if let Some(h) = s.profile.strip_prefix("harness:") {
+            return Err(format!(
+                "{id} runs in {h}, which takes no messages; wait for its report or cancel it"
+            ));
+        }
         s.reply
             .send(text.to_owned())
             .map_err(|_| format!("{id} is no longer listening"))?;
@@ -387,6 +463,11 @@ impl Team {
         let s = subs
             .get(id)
             .ok_or_else(|| format!("no running subagent {id:?}"))?;
+        if let Some(h) = s.profile.strip_prefix("harness:") {
+            return Err(format!(
+                "{id} runs in {h}, which takes no messages; wait for its report or cancel it"
+            ));
+        }
         s.steer
             .lock()
             .expect("steer lock")

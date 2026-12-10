@@ -90,6 +90,7 @@ async fn orchestrator_delegates_answers_and_gets_a_report() {
             "worker".to_owned(),
             RoleSpec {
                 profile: p.clone(),
+                harness: None,
                 max_turns: 10,
                 max_total_tokens: None,
                 wall: None,
@@ -295,6 +296,7 @@ async fn a_worker_out_of_turns_hands_over() {
             "worker".to_owned(),
             RoleSpec {
                 profile: p.clone(),
+                harness: None,
                 max_turns: 10,
                 max_total_tokens: None,
                 wall: None,
@@ -343,5 +345,117 @@ async fn a_worker_out_of_turns_hands_over() {
     assert!(
         report.contains("turn budget used up") && report.contains("Handover: listed"),
         "{report}"
+    );
+}
+
+/// A worker that is another harness: a stand-in script that writes a file and reports, run in the project
+/// with the brief on stdin. `tell` is refused; the report, its cost and the mailbox come back as for a kc
+/// worker.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_external_harness_works_as_a_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proj");
+    std::fs::create_dir_all(&root).unwrap();
+    let harness = kc_config::harness::Harness::from_toml(
+        "stand-in",
+        r#"
+command = ["sh", "-c", "cat > brief.seen; echo done > b.txt; echo '{\"result\": \"Wrote b.txt.\", \"total_cost_usd\": 0.25, \"num_turns\": 3}'"]
+output = "json"
+[json]
+result = "result"
+cost = "total_cost_usd"
+turns = "num_turns"
+"#,
+    )
+    .unwrap();
+    let (url, seen) = serve(vec![
+        tool_call(
+            "delegate",
+            json!({"task": "Create b.txt.", "background": true}),
+            900,
+            0,
+        ),
+        tool_call("tell", json!({"id": "w1", "text": "also c.txt"}), 950, 900),
+        tool_call("wait", json!({"id": "w1"}), 1000, 950),
+        answer("All done.", 1100, 1000),
+    ])
+    .await;
+    let mut settings = Settings::default();
+    settings
+        .add_flags(Some(Mode::AcceptEdits), &[], &[], &[])
+        .unwrap();
+    let policy = Policy {
+        settings,
+        root: root.clone(),
+        bypass_allowed: false,
+    };
+    let p = profile(&url);
+    let spend = Arc::new(Spend::default());
+    let team = Team::new(TeamConfig {
+        root: root.clone(),
+        roles: [(
+            "worker".to_owned(),
+            RoleSpec {
+                profile: p.clone(),
+                harness: Some(harness),
+                max_turns: 10,
+                max_total_tokens: None,
+                wall: None,
+            },
+        )]
+        .into(),
+        policy: policy.clone(),
+        dir: dir.path().join("team"),
+        spend: spend.clone(),
+        slots: Arc::new(SlotRegistry::new("test-ext", false)),
+        approver: None,
+        instructions: None,
+        knowledge: None,
+        events: None,
+        compact_at: 0.0,
+        tools: Vec::new(),
+    })
+    .unwrap();
+    let mut cfg = Config::from_profile(&p);
+    cfg.compact_at = 0.0;
+    let mut orch = Agent::new(
+        Backend::from_profile(&p).unwrap(),
+        kc_tools::Ctx::new(&root),
+        policy,
+        cfg,
+        RunLog::none(),
+    );
+    for t in team.tools() {
+        orch.add_async_tool(t);
+    }
+    let stop = orch
+        .run("Make b.txt.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::Done);
+    assert_eq!(
+        std::fs::read_to_string(root.join("b.txt")).unwrap(),
+        "done\n"
+    );
+    let brief = std::fs::read_to_string(root.join("brief.seen")).unwrap();
+    assert!(
+        brief.contains("can't ask it questions") && brief.ends_with("Create b.txt."),
+        "{brief}"
+    );
+
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 4, "only the orchestrator talks to the model");
+    let results = tool_results(&seen[3]);
+    assert!(results[1].contains("takes no messages"), "{results:?}");
+    assert!(results[2].contains("Wrote b.txt."), "{results:?}");
+    assert_eq!(spend.used(), 0.25);
+    let mail = std::fs::read_to_string(dir.path().join("team/mail.jsonl")).unwrap();
+    assert!(mail.contains("\"delegate\""));
+    let done = team.finished.lock().unwrap().clone();
+    assert_eq!(done.len(), 1);
+    assert_eq!(
+        (done[0].0.as_str(), done[0].1.as_str(), done[0].2.requests),
+        ("w1", "worker", 3)
     );
 }

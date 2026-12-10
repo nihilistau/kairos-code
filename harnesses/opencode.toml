@@ -1,0 +1,4 @@
+# opencode, non-interactive (`opencode run`), with the brief attached as a file. Not yet run against a real
+# opencode here: if its flags differ, copy this file to ~/.kairos-code/harnesses/ and fix the command.
+command = ["opencode", "run", "--file", "{brief_file}", "Do the task in the attached file. End with your report."]
+output = "text"

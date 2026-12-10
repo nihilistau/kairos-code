@@ -824,3 +824,21 @@
   mode, a project write refused); fmt, clippy, the whole suite.
 - Next: the live check on the engine (remember a fact, use it in a fresh session, follow a skill).
 
+## 2026-12-10 — M10 other harnesses as workers (in progress)
+
+- M9 merged (PR 27). Its live check on the engine waits for the GPU (the T3 team run).
+- M10 (`milestones/M10-other-harnesses.md`): `kc_config::harness` (TOML files: command with `{brief}` /
+  `{brief_file}` or stdin, text or JSON output with dotted field paths; built in `claude-code`, `codex`,
+  `opencode`, `pi`; `.kc/harnesses/` and `~/.kairos-code/harnesses/` first) and `kc_core::harness` (one process
+  per brief in the project folder, process-tree kill on cancel or the wall limit, `.cmd` shims through `cmd`
+  on Windows). `--worker harness:<name>` / `--reviewer harness:<name>`; a bare name that is no profile but a
+  harness works too. External workers can't ask questions; `tell` and `reply` say so. Cost counts toward
+  `--max-spend`. `kc harnesses` lists them and whether each is installed.
+- The `pi` and `codex` files follow their docs (pi 1.9 `--print`, piped stdin prepended; `codex exec -`); the
+  `opencode` one is unverified (its docs host isn't reachable from the build machine).
+- Checked: 3 tests in `kc_config::harness`, 3 in `kc_core::harness` (JSON fields, failures with stderr, a
+  stand-in process with stdin and file briefs, a missing program, cancelling a `sleep 30`), and a team test
+  with a stand-in harness worker (`delegate` in the background, `tell` refused, `wait` gets the report, cost
+  in the spend); fmt, clippy, the whole suite.
+- Next: the live check, a local orchestrator with `--worker harness:claude-code` on a small task on Beast.
+

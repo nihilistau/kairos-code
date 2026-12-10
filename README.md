@@ -82,7 +82,7 @@ kc ask -P openrouter-qwen4-35b-a3b "Say hello"
 | `kc room` | The Kairos room in its own window (it serves too, unless `kc serve` already is) |
 | `kc mcp` | An MCP server on stdio, so Claude, Kairos or another MCP client can hand kc tasks |
 | `kc skills`, `kc memory`, `kc notes` | The skills the agent can load, its memory files, the project notebook |
-| `kc profiles`, `kc update` | List the profiles; check for a newer release |
+| `kc profiles`, `kc harnesses`, `kc update` | List the profiles; the other harnesses a team can use; check for a newer release |
 
 The agent's tools:
 - read, write, edit, glob and grep
@@ -93,7 +93,9 @@ The agent's tools:
 
 Flags add more:
 - `--worker <profile>` makes the main model an orchestrator that hands work to subagents. `--reviewer` adds
-  reviewers, and `--max-spend` caps cloud cost.
+  reviewers, and `--max-spend` caps cloud cost. `--worker harness:claude-code` hands the work to Claude Code
+  instead (also `codex`, `opencode`, `pi`; `kc harnesses` lists them, and a TOML file in
+  `~/.kairos-code/harnesses/` adds or changes one).
 - `--desktop` (Windows) lets the agent read UI Automation trees, click, type and launch apps.
 - `--apps` gives it Blender and Godot: headless scripts, renders, runs and checks.
 - `--vision <profile>` picks the model that looks at screenshots and renders.

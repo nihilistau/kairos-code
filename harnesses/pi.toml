@@ -1,0 +1,4 @@
+# pi (pi.dev), print mode: piped stdin is prepended to the prompt, the final assistant text goes to stdout.
+# `--no-session` keeps the run out of pi's session list. Add "--model", "<pattern>" to pick a model.
+command = ["pi", "--print", "--no-session", "Do the task described above. End with your report."]
+output = "text"

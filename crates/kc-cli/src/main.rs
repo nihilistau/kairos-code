@@ -54,6 +54,8 @@ enum Cmd {
     Memory(know::MemoryArgs),
     /// Print the project notebook (.kc/notes.md), or add an entry to it.
     Notes(know::NotesArgs),
+    /// List the other harnesses (Claude Code, pi, Codex, opencode) a team can use as workers.
+    Harnesses,
     /// Check whether a newer kc has been released.
     Update,
     /// List this project's saved sessions.
@@ -125,6 +127,7 @@ fn main() -> ExitCode {
         Some(Cmd::Profiles(a)) => admin::profiles(a.json),
         Some(Cmd::Dashboard(a)) => dashboard::dashboard(a),
         Some(Cmd::Update) => admin::update(),
+        Some(Cmd::Harnesses) => admin::harnesses(),
         Some(Cmd::Skills(a)) => know::skills(a),
         Some(Cmd::Memory(a)) => know::memory(a),
         Some(Cmd::Notes(a)) => know::notes(a),

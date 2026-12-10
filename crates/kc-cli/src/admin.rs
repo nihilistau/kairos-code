@@ -151,6 +151,29 @@ pub fn update() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// `kc harnesses`: the other harnesses a team can use as workers, and whether each is installed.
+pub fn harnesses() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::current_dir().ok();
+    for (name, from, loaded) in kc_config::harness::list(root.as_deref()) {
+        let from = from.map_or("built in".into(), |p| p.display().to_string());
+        match loaded {
+            Ok(h) => {
+                let found = kc_config::harness::find_program(&h.command[0])
+                    .map_or(format!("{} not on PATH", h.command[0]), |p| {
+                        p.display().to_string()
+                    });
+                println!(
+                    "  {name:<14} {found}\n    {}\n    {from}",
+                    h.command.join(" ")
+                );
+            }
+            Err(e) => println!("  {name:<14} unreadable: {e}\n    {from}"),
+        }
+    }
+    println!("\nUse one as a team's worker or reviewer: --worker harness:<name>.");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -640,3 +640,17 @@ mode and don't prompt; a `deny` rule on `Memory`, `Notes` or `Skill` turns one o
 add about 300 tokens to the prefix (792 to 1090 in an empty project), paid once per session. `kc eval` leaves
 all of it out so a score doesn't depend on one machine's home folder. `KC_SKILLS_DIRS` and `KC_MEMORY_DIR`
 are the hooks for Kairos to share its skills and memory without kc depending on Kairos (principle 6).
+
+## 2026-12-10 — Other harnesses are command lines in TOML, one process per brief
+
+M10 lets a team's worker be Claude Code, Codex, opencode or pi. Each is described by a small TOML file (the
+command, where the brief goes, how to read the result) rather than code per harness, because their flags
+change faster than kc releases and a user can fix or add one without a rebuild; the built-in files are
+starting points. A brief runs as one headless process in the project folder, and its final output is the
+report. Long-lived protocols (Claude's stream-json input, pi's RPC mode) would let the orchestrator answer
+questions mid-run, but they differ per harness, and one-shot runs already cover "do this piece and report".
+So an external worker can't ask: its brief says to decide for itself, and `tell` / `reply` refuse with a
+note. Choosing `--worker harness:NAME` is the user's grant: the harness then works under its own
+permissions (the Claude Code file accepts edits only; widening it is an edit to the file), not kc's rules,
+which can't see inside it. The brief goes in on stdin or in a file by default, not as an argument, because
+npm's `.cmd` shims on Windows run through `cmd.exe`, where a brief's quotes and newlines are not safe.
