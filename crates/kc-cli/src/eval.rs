@@ -166,6 +166,7 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
         None,
         RunLog::to_file(&log_path)?,
         a.team.role_note(),
+        false,
     )?;
     let team = if a.team.enabled() {
         let (tx, mut rx) =

@@ -47,6 +47,9 @@ pub struct RunArgs {
     /// Print the fixed prefix size, mode and rules, then stop without calling the model.
     #[arg(long)]
     pub dry_run: bool,
+    /// Leave out skills, memory and notes (no index in the prompt, no skill/memory/notes tools).
+    #[arg(long)]
+    pub no_knowledge: bool,
     /// Don't save the conversation as a session (`kc resume` can pick up saved ones).
     #[arg(long)]
     pub no_session: bool,
@@ -83,6 +86,9 @@ impl PermArgs {
     }
 }
 
+/// The agent for `root`. With `knowledge`, it gets the project's and user's skills, memory and notes
+/// (`kc eval` leaves them out so runs stay comparable across machines).
+#[allow(clippy::too_many_arguments)]
 pub fn build_agent(
     root: &std::path::Path,
     model: &ModelArgs,
@@ -91,6 +97,7 @@ pub fn build_agent(
     max_total_tokens: Option<u64>,
     log: RunLog,
     role_note: Option<String>,
+    knowledge: bool,
 ) -> Result<(kc_config::profile::Profile, Agent), Box<dyn std::error::Error>> {
     let (p, backend) = model.load()?;
     let mut cfg = Config::from_profile(&p);
@@ -107,7 +114,17 @@ pub fn build_agent(
     cfg.compact_at = model.compact_at.unwrap_or(DEFAULT_COMPACT_AT);
     cfg.instructions = kc_core::instructions::find(root);
     cfg.role_note = role_note;
-    let agent = Agent::new(backend, kc_tools::Ctx::new(root), policy, cfg, log);
+    let know = knowledge.then(|| {
+        kc_core::knowledge::Knowledge::load(
+            root,
+            kc_config::settings::Settings::user_dir().as_deref(),
+        )
+    });
+    cfg.knowledge = know.as_ref().and_then(|k| k.prompt());
+    let mut agent = Agent::new(backend, kc_tools::Ctx::new(root), policy, cfg, log);
+    if let Some(k) = &know {
+        agent.add_tools(&k.tools());
+    }
     Ok((p, agent))
 }
 
@@ -141,6 +158,7 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
         a.max_total_tokens,
         log,
         a.team.role_note(),
+        !a.no_knowledge,
     )?;
     agent.add_tools(&a.mcp.connect(&root));
     agent.add_tools(&a.desktop.tools(&p));

@@ -80,12 +80,14 @@ kc ask -P openrouter-qwen4-35b-a3b "Say hello"
 | `kc dashboard` | Build `eval/dashboard.html` from the results |
 | `kc serve` | An HTTP API on `127.0.0.1:7878`, with server-sent events and MCP at `/mcp`, and the Kairos room at `/room/` |
 | `kc mcp` | An MCP server on stdio, so Claude, Kairos or another MCP client can hand kc tasks |
+| `kc skills`, `kc memory`, `kc notes` | The skills the agent can load, its memory files, the project notebook |
 | `kc profiles`, `kc update` | List the profiles; check for a newer release |
 
 The agent's tools:
 - read, write, edit, glob and grep
 - a shell (PowerShell on Windows, bash elsewhere)
 - fetch
+- skill, memory and notes (below)
 - the tools of any MCP server listed in a `.mcp.json`
 
 Flags add more:
@@ -94,6 +96,21 @@ Flags add more:
 - `--desktop` (Windows) lets the agent read UI Automation trees, click, type and launch apps.
 - `--apps` gives it Blender and Godot: headless scripts, renders, runs and checks.
 - `--vision <profile>` picks the model that looks at screenshots and renders.
+
+### Skills, memory and notes
+
+- **Skills** are folders with a `SKILL.md` (front matter `name` and `description`, then instructions), plus any
+  scripts beside it, the same layout Claude Code uses. kc looks in the project's `.kc/skills/` and
+  `.claude/skills/`, then `~/.kairos-code/skills/`, then any folder in `KC_SKILLS_DIRS`. The agent sees one line
+  per skill and loads the whole skill when a task needs it.
+- **Memory** is Markdown in `.kc/memory/` (this project) and `~/.kairos-code/memory/` (every project, or
+  `KC_MEMORY_DIR`). Each folder's `MEMORY.md` is an index the agent sees at the start of every session; it
+  writes facts worth keeping there and in files beside it.
+- **Notes** are `.kc/notes.md`, a notebook you and the agent both write in: `kc notes "text"`, `/note text`.
+
+All three are read when a session starts. `kc skills` and `kc memory` show what the agent will see. `--no-knowledge`
+leaves them out of a run, `kc eval` always leaves them out, and a `deny` rule on `Memory`, `Notes` or `Skill`
+turns that tool off.
 
 ### Permissions
 
@@ -146,7 +163,7 @@ step needs Python 3 with pytest. `--arm staged` (the default) sends four prompts
 | Crate | What's in it |
 |---|---|
 | `kc-cli` | the `kc` binary: TUI, `run`, `eval`, `dashboard`, `profiles`, `update` |
-| `kc-core` | the agent loop, permissions, sessions, compaction, subagents |
+| `kc-core` | the agent loop, permissions, sessions, compaction, subagents, skills and memory |
 | `kc-providers` | OpenAI-compatible, Anthropic and sp-daemon backends; streaming, usage and cost |
 | `kc-tools` | file, search, shell and fetch tools |
 | `kc-config` | profiles and settings |

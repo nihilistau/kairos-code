@@ -9,6 +9,12 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+- **Skills, memory and notes (M9).** Skills (`SKILL.md` folders, Claude Code's layout) from `.kc/skills/`,
+  `.claude/skills/`, `~/.kairos-code/skills/` and `KC_SKILLS_DIRS`, listed in the prompt and loaded with the
+  `skill` tool. Memory in `.kc/memory/` and `~/.kairos-code/memory/`, with each `MEMORY.md` in the prompt and a
+  `memory` tool. A notebook, `.kc/notes.md`, shared with the user (`notes` tool, `kc notes`, `/note`). New
+  commands `kc skills`, `kc memory`, `kc notes`; `/skills` and `/memory` in the TUI; `--no-knowledge` on `kc run`.
+  `kc eval` leaves them out.
 - **Team agents know their turn budget.** A worker's note gives its turns and tells it to stop once the
   brief's check passes; at three quarters of the budget, workers and the orchestrator get one note with the
   turns left. Solo runs are unchanged.

@@ -790,3 +790,22 @@
   against this repo, with a sample team mailbox, a stand-in `nvidia-smi` and three sample tasks.
 - Checked in headless Chrome, both render modes: swapping by clicks, moving to an empty spot, hiding, and the
   layout surviving a reload.
+
+## 2026-12-10 — M9 skills, memory, notes (in progress)
+
+- All of M0–M8 and the engine track are done, and T3's code is in; T3 has two of its three team runs (75/75,
+  75/75, 12-10 03:16 and 05:01). The third, 12-10 09:23, was killed from outside after 88 minutes (the kc and
+  engine logs stop together with no error, while the session that started them ended); it is being rerun.
+- M9 (`milestones/M9-skills-memory.md`), the first `docs/IDEAS.md` item: `kc_core::knowledge`. Skills in the
+  Claude Code layout from `.kc/skills/`, `.claude/skills/`, `~/.kairos-code/skills/` and `KC_SKILLS_DIRS`,
+  listed one line each in the system prompt and loaded with the `skill` tool. Memory in `.kc/memory/` and
+  `~/.kairos-code/memory/` (`KC_MEMORY_DIR`), each `MEMORY.md` in the prompt, a `memory` tool to list, read,
+  write, append and search. The notebook `.kc/notes.md` with the `notes` tool, `kc notes` and `/note`.
+  `kc skills`, `kc memory`, `/skills`, `/memory`; `--no-knowledge` on `kc run`. Team subagents get the same.
+  `kc eval` leaves it out.
+- Fixed prefix in an empty project: 792 tokens without knowledge, 1090 with (the `memory` and `notes`
+  schemas), 1182 with one skill.
+- Checked: 9 unit tests in `knowledge.rs` and a loop test (skill loaded, memory and notes written in plan
+  mode, a project write refused); fmt, clippy, the whole suite.
+- Next: the live check on the engine (remember a fact, use it in a fresh session, follow a skill).
+

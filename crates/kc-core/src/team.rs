@@ -52,6 +52,8 @@ pub struct TeamConfig {
     /// Subagents' permission prompts go here too (the TUI); None refuses them (headless).
     pub approver: Option<mpsc::UnboundedSender<Approval>>,
     pub instructions: Option<Instructions>,
+    /// The skill and memory indexes, for subagents' system prompts (their tools come with `tools`).
+    pub knowledge: Option<String>,
     /// Subagents' events, tagged with their id, for printing.
     pub events: Option<mpsc::UnboundedSender<(String, Event)>>,
     pub compact_at: f32,
@@ -204,6 +206,7 @@ impl Team {
         cfg.max_total_tokens = spec.max_total_tokens;
         cfg.compact_at = self.cfg.compact_at;
         cfg.instructions = self.cfg.instructions.clone();
+        cfg.knowledge = self.cfg.knowledge.clone();
         cfg.role_note = Some(subagent_note(&role, max_turns));
         cfg.turn_nudge_at = TEAM_NUDGE_AT;
         let log = RunLog::to_file(&self.cfg.dir.join(format!("{id}.jsonl")))

@@ -254,6 +254,7 @@ impl App {
             None,
             log,
             self.args.team.role_note(),
+            true,
         )?;
         agent.add_tools(&self.mcp);
         Ok(agent)
