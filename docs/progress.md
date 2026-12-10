@@ -802,4 +802,6 @@
 - The Agents panel now also lists `kc eval` team mailboxes (`<temp>/kc-eval-*-team`, project "eval"). Until
   now it only saw session teams, so the T3 team runs never showed.
 - Checked: `cargo test`, clippy (Linux, and `kc-room` against x86_64-pc-windows-msvc; the full Windows
-  build runs in CI). The window itself hasn't been opened yet: that needs a Windows desktop.
+  build runs in CI). On Beast (Windows, RTX 2060): `kc room` opened a native "Kairos" window with the 3D
+  room in HTML-in-Canvas mode, every panel live (GPU at 97% busy, 11.5 GB VRAM), and the Agents wall
+  listing six `kc eval` teams.
