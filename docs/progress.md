@@ -777,3 +777,16 @@
 - Checked: `cargo test` (4 desk unit tests, 2 room integration tests with a stand-in Kairos gateway),
   and the room in headless Chrome 158 against this repo with a stand-in gateway (CSS 3D mode): the panels filled with live data.
 - Next: diffs, terminals and screenshots as panels, a flat layout, and a desktop shell.
+
+## 2026-12-10 — The room: arrange the walls, no World panel
+
+- The World panel is gone (Knack: not needed for now). Six panels hang in seven spots: three on the back
+  wall, two on each side wall.
+- Arrange (A): click a panel, then another panel to swap them or an empty spot (shown only while
+  arranging) to move it there, or pick a spot from the list, including "Off the walls". Saved in the
+  browser (`kc-room-layout`). Panels take the size of their spot. `room3d.js` now moves, resizes and hides
+  panels in place (`refresh()`), so the WebGL context lives on.
+- `docs/img/kairos-room.gif` for the README: recorded in headless Chrome 158 (SwiftShader, HTML-in-Canvas)
+  against this repo, with a sample team mailbox, a stand-in `nvidia-smi` and three sample tasks.
+- Checked in headless Chrome, both render modes: swapping by clicks, moving to an empty spot, hiding, and the
+  layout surviving a reload.

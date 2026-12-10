@@ -108,38 +108,6 @@ export function PortraitBody({ world, person, bust, location, speaking }) {
   )
 }
 
-// -- the world: time, place, who's here and their needs ------------------------------------------
-
-export function WorldBody({ room, model }) {
-  if (!room) return <div className="muted">…</div>
-  const cast = [...(room.people || []), ...(room.away || [])].filter((p) => !p.you)
-  return (
-    <div className="worldp">
-      <div className="worldp-time">{room.time}</div>
-      <div className="worldp-place">{room.location?.name}</div>
-      <div className={`worldp-model ${model?.ok ? 'ok' : 'down'}`}>{model?.name || 'model'} · {model?.ok ? 'answering' : 'not answering'}</div>
-      <div className="worldp-cast">
-        {cast.map((p) => {
-          const here = room.people.some((q) => q.id === p.id)
-          return (
-            <div key={p.id} className={`wc ${here ? 'here' : 'away'}`}>
-              <div className="wc-row"><b>{p.name}</b><span className="muted">{here ? 'here' : (p.place || p.location || 'away')}</span></div>
-              {p.doing && <div className="wc-doing">{p.doing}</div>}
-              {p.needs && (
-                <div className="wc-needs">
-                  {Object.entries(p.needs).map(([k, v]) => (
-                    <span key={k} title={`${k} ${Math.round(v)}`}><em>{k.slice(0, 3)}</em><s><i style={{ width: `${v}%` }} className={v < 25 ? 'low' : v < 55 ? 'mid' : ''} /></s></span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
 // -- plans ----------------------------------------------------------------------------------------
 
 export function PlansBody({ data, error }) {
