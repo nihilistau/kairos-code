@@ -602,3 +602,15 @@ plan), so code changes go to workers, whose contexts are fresh. The limit is enf
 (`Config::writes_under`), not only asked for in the note, because the note alone already said "small"
 and was not followed. Shell stays open so it can run the tests; a write through the shell is possible but
 was not what the runs showed. Revisit if runs show the orchestrator stuck on fixes it could not hand off.
+
+## 2026-12-10 — The desktop app starts as the Kairos room, served by `kc serve`
+
+The first GUI for Kairos + Kairos Code is a web page, `ui/`, that `kc serve` hosts at `/room/`: a 3D room
+whose walls carry live HTML panels (HTML-in-Canvas in Chrome/Edge 158+, CSS 3D elsewhere). It was first
+prototyped inside Kairos-World and moved here, because the app belongs to Kairos Code. `kc serve` already
+owns tasks, so it also serves what only it knows (plans, team mailboxes, GPU) and passes `/kairos/…` through
+to the Kairos gateway for Shannon's chat, portrait and world. One origin means no CORS, one token, and a
+room that still works when Kairos is off. A page rather than a native window keeps the panels as plain
+React; a desktop shell (Tauri or WebView2) can wrap the same page later. The room reads files directly
+(`milestones/`, `docs/progress.md`, `mail.jsonl`) instead of new APIs, so it shows any project laid out
+this way, not only Kairos Code.

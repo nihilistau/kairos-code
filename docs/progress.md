@@ -764,3 +764,16 @@
   with tests, but there is no measured gain to claim for them yet.
 - Next: the team arm needs several runs per change to say anything. Before spending GPU hours on that,
   look at the orchestrator's choices: when it codes itself instead of delegating, it runs out of turns.
+
+## 2026-12-10 — The Kairos room (desktop app prototype)
+
+- `ui/`: the Kairos room, the first prototype of the desktop app from `docs/IDEAS.md`. Seven live panels
+  on the walls of a WebGL2 room: Shannon, her chat, her world, plans, Kairos Code tasks, agents and
+  mailboxes, and the GPU. Moved from the Kairos-World prototype; its layout and panels are unchanged.
+- `kc serve` hosts it at `/room/` (`--ui`, else `ui/dist`) and adds `/v1/desk/{plans,mail,gpu}`
+  (`kc-server/src/desk.rs`, ported from the prototype's Python) and a `/kairos/…` pass-through to the
+  Kairos gateway (`--kairos`). Tasks come straight from `/tasks`. With `--token`, a `kc_token` cookie
+  works like the bearer header, so the room's pictures load.
+- Checked: `cargo test` (4 desk unit tests, 2 room integration tests with a stand-in Kairos gateway),
+  and the room in headless Chrome 158 against this repo with a stand-in gateway (CSS 3D mode): the panels filled with live data.
+- Next: diffs, terminals and screenshots as panels, a flat layout, and a desktop shell.

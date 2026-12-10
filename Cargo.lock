@@ -1242,6 +1242,7 @@ dependencies = [
  "kc-mcp",
  "kc-providers",
  "kc-tools",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",

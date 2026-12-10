@@ -11,22 +11,29 @@
 //! | POST | /tasks/{id}/answer | `{"question_id", "answer", "note"?}` |
 //! | POST | /tasks/{id}/cancel | |
 //! | POST | /mcp | one MCP JSON-RPC message (streamable HTTP, JSON replies) |
+//! | GET | /v1/desk/plans, /v1/desk/mail, /v1/desk/gpu | what the Kairos room shows (see [`crate::desk`]) |
+//! | any | /kairos/… | passed through to the Kairos gateway, when one is set |
+//! | GET | /room/… | the Kairos room (`ui/dist`), when it is built |
 //!
 //! It listens on 127.0.0.1 unless told otherwise. With a token set, every request but `/health` needs
-//! `Authorization: Bearer <token>`.
+//! `Authorization: Bearer <token>`, or the same token in a `kc_token` cookie (the room's pictures can't send a
+//! header). The room's own files need no token: they hold none.
 
 use crate::McpTasks;
+use crate::desk::Desk;
 use crate::tasks::{TaskSpec, Tasks};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
+use axum::response::Redirect;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::convert::Infallible;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,15 +42,33 @@ struct App {
     tasks: Arc<Tasks>,
     mcp: Arc<McpTasks>,
     token: Option<Arc<str>>,
+    room: Arc<Room>,
+    http: reqwest::Client,
+}
+
+/// The Kairos room's side of the server: what its walls read, where Kairos is, and where its files are.
+#[derive(Clone, Debug, Default)]
+pub struct Room {
+    pub desk: Desk,
+    /// The Kairos gateway that `/kairos/…` passes through to, such as `http://127.0.0.1:8830`.
+    pub kairos_url: Option<String>,
+    /// The built room (`ui/dist`).
+    pub ui_dir: Option<PathBuf>,
 }
 
 pub fn router(tasks: Arc<Tasks>, token: Option<String>) -> Router {
+    router_with(tasks, token, Room::default())
+}
+
+pub fn router_with(tasks: Arc<Tasks>, token: Option<String>, room: Room) -> Router {
     let app = App {
         mcp: Arc::new(McpTasks {
             tasks: tasks.clone(),
         }),
         tasks,
         token: token.map(Arc::from),
+        room: Arc::new(room),
+        http: reqwest::Client::new(),
     };
     Router::new()
         .route("/tasks", get(list).post(start))
@@ -53,8 +78,17 @@ pub fn router(tasks: Arc<Tasks>, token: Option<String>) -> Router {
         .route("/tasks/{id}/answer", post(answer))
         .route("/tasks/{id}/cancel", post(cancel))
         .route("/mcp", post(mcp))
+        .route("/v1/desk/plans", get(desk_plans))
+        .route("/v1/desk/mail", get(desk_mail))
+        .route("/v1/desk/gpu", get(desk_gpu))
+        .route("/kairos", any(kairos))
+        .route("/kairos/{*rest}", any(kairos))
         .layer(middleware::from_fn_with_state(app.clone(), auth))
         .route("/health", get(health))
+        .route("/", get(|| async { Redirect::temporary("/room/") }))
+        .route("/room", get(|| async { Redirect::permanent("/room/") }))
+        .route("/room/", get(room_file))
+        .route("/room/{*rest}", get(room_file))
         .with_state(app)
 }
 
@@ -63,18 +97,25 @@ pub async fn serve(
     tasks: Arc<Tasks>,
     addr: std::net::SocketAddr,
     token: Option<String>,
+    room: Room,
 ) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router(tasks, token)).await
+    axum::serve(listener, router_with(tasks, token, room)).await
 }
 
 async fn auth(State(app): State<App>, headers: HeaderMap, req: Request, next: Next) -> Response {
     if let Some(t) = &app.token {
-        let ok = headers
+        let bearer = headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .is_some_and(|v| v == &**t);
+            .and_then(|v| v.strip_prefix("Bearer "));
+        let cookie = headers
+            .get_all("cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(';'))
+            .find_map(|c| c.trim().strip_prefix("kc_token="));
+        let ok = bearer.or(cookie).is_some_and(|v| v == &**t);
         if !ok {
             return err(StatusCode::UNAUTHORIZED, "missing or wrong bearer token");
         }
@@ -217,5 +258,127 @@ async fn mcp(State(app): State<App>, Json(msg): Json<Value>) -> Response {
         Some(r) => Json(r).into_response(),
         // Notifications and responses get no body.
         None => StatusCode::ACCEPTED.into_response(),
+    }
+}
+
+async fn desk_plans(State(app): State<App>) -> Json<Value> {
+    let room = app.room.clone();
+    Json(
+        tokio::task::spawn_blocking(move || room.desk.plans())
+            .await
+            .unwrap_or_default(),
+    )
+}
+
+async fn desk_mail(State(app): State<App>) -> Json<Value> {
+    let room = app.room.clone();
+    Json(
+        tokio::task::spawn_blocking(move || room.desk.mail())
+            .await
+            .unwrap_or_default(),
+    )
+}
+
+async fn desk_gpu() -> Json<Value> {
+    Json(
+        tokio::task::spawn_blocking(crate::desk::gpu)
+            .await
+            .unwrap_or_default(),
+    )
+}
+
+/// Passes a request through to the Kairos gateway and streams its answer back (chat replies are SSE).
+async fn kairos(State(app): State<App>, req: Request) -> Response {
+    let Some(base) = app.room.kairos_url.as_deref() else {
+        return err(
+            StatusCode::NOT_FOUND,
+            "no Kairos gateway set (kc serve --kairos <url>)",
+        );
+    };
+    let path = req.uri().path().strip_prefix("/kairos").unwrap_or("");
+    let query = req
+        .uri()
+        .query()
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
+    let url = format!("{}{path}{query}", base.trim_end_matches('/'));
+    let method = req.method().clone();
+    let ctype = req.headers().get("content-type").cloned();
+    let body = match axum::body::to_bytes(req.into_body(), 64 << 20).await {
+        Ok(b) => b,
+        Err(e) => return err(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    let mut out = app.http.request(method, &url).body(body);
+    if let Some(c) = ctype {
+        out = out.header("content-type", c);
+    }
+    let r = match out.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return err(
+                StatusCode::BAD_GATEWAY,
+                &format!("Kairos isn't answering at {base}: {e}"),
+            );
+        }
+    };
+    let mut resp = Response::builder().status(r.status().as_u16());
+    for h in ["content-type", "cache-control", "content-disposition"] {
+        if let Some(v) = r.headers().get(h) {
+            resp = resp.header(h, v.clone());
+        }
+    }
+    resp.body(axum::body::Body::from_stream(r.bytes_stream()))
+        .unwrap_or_else(|e| err(StatusCode::BAD_GATEWAY, &e.to_string()))
+}
+
+/// The room's built files. Paths that leave the folder aren't served; unknown ones get `index.html`.
+async fn room_file(State(app): State<App>, rest: Option<Path<String>>) -> Response {
+    let Some(dir) = app.room.ui_dir.as_deref() else {
+        return err(
+            StatusCode::NOT_FOUND,
+            "the room isn't built: run `npm install` and `npm run build` in ui/, or pass kc serve --ui <dir>",
+        );
+    };
+    let rest = rest.map(|Path(p)| p).unwrap_or_default();
+    let clean: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    if clean
+        .iter()
+        .any(|s| *s == ".." || s.contains('\\') || s.contains(':'))
+    {
+        return not_found("no such file".into());
+    }
+    let mut file = clean.iter().fold(dir.to_path_buf(), |p, s| p.join(s));
+    if !file.is_file() {
+        file = dir.join("index.html");
+    }
+    match tokio::fs::read(&file).await {
+        Ok(bytes) => {
+            let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let ctype = match ext {
+                "html" => "text/html; charset=utf-8",
+                "js" | "mjs" => "text/javascript; charset=utf-8",
+                "css" => "text/css; charset=utf-8",
+                "json" => "application/json",
+                "svg" => "image/svg+xml",
+                "png" => "image/png",
+                "jpg" | "jpeg" => "image/jpeg",
+                "webp" => "image/webp",
+                "woff2" => "font/woff2",
+                "woff" => "font/woff",
+                "ico" => "image/x-icon",
+                _ => "application/octet-stream",
+            };
+            // Vite fingerprints everything under assets/; the page itself must stay fresh.
+            let cache = if clean.first() == Some(&"assets") {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            };
+            ([("content-type", ctype), ("cache-control", cache)], bytes).into_response()
+        }
+        Err(_) => err(
+            StatusCode::NOT_FOUND,
+            &format!("the room isn't built in {}", dir.display()),
+        ),
     }
 }
