@@ -49,6 +49,15 @@ pub struct ServeArgs {
     pub projects: Vec<String>,
 }
 
+#[derive(clap::Args)]
+pub struct RoomArgs {
+    #[command(flatten)]
+    pub serve: ServeArgs,
+    /// Open the room in the default browser instead of a window of its own.
+    #[arg(long)]
+    pub browser: bool,
+}
+
 impl TaskArgs {
     fn tasks(&self) -> Result<Arc<Tasks>, Box<dyn std::error::Error>> {
         let default_root = root_of(&self.cwd)?;
@@ -164,4 +173,59 @@ fn room(a: &ServeArgs) -> Result<kc_server::http::Room, Box<dyn std::error::Erro
         kairos_url: (!kairos.is_empty() && kairos != "off").then(|| kairos.to_string()),
         ui_dir,
     })
+}
+
+/// `kc room`: serves the room (unless something already listens on `--listen`, taken to be a running
+/// `kc serve`) and opens it in a window. Closing the window stops the server it started.
+pub fn room_window(a: RoomArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let addr = a.serve.listen;
+    let host = if addr.ip().is_unspecified() {
+        std::net::SocketAddr::from(([127, 0, 0, 1], addr.port()))
+    } else {
+        addr
+    };
+    let mut url = format!("http://{host}/room/");
+    if let Some(t) = &a.serve.token {
+        url.push_str(&format!("?token={t}"));
+    }
+    let probe = || {
+        std::net::TcpStream::connect_timeout(&host, std::time::Duration::from_millis(300)).is_ok()
+    };
+    let server = if probe() {
+        eprintln!("kc room: using what already serves {host} (a running kc serve)");
+        None
+    } else {
+        let serve_args = a.serve;
+        let h = std::thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+            if let Err(e) = rt.block_on(serve(serve_args)) {
+                eprintln!("kc room: {e}");
+                std::process::exit(1);
+            }
+        });
+        let start = std::time::Instant::now();
+        while !probe() {
+            if h.is_finished() || start.elapsed() > std::time::Duration::from_secs(15) {
+                return Err(format!("kc serve didn't come up on {host}").into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Some(h)
+    };
+    if a.browser || !kc_room::HAS_WINDOW {
+        kc_room::open_in_browser(&url)?;
+        eprintln!("kc room: {url}");
+        if let Some(h) = server {
+            eprintln!("kc room: serving until Ctrl+C");
+            let _ = h.join();
+        }
+        return Ok(());
+    }
+    kc_room::open(kc_room::Window {
+        url,
+        title: "Kairos".into(),
+        data_dir: kc_config::settings::Settings::user_dir().map(|d| d.join("room-webview")),
+    })?;
+    // The window is closed; the server thread (if ours) goes with the process.
+    Ok(())
 }

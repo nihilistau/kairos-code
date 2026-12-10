@@ -614,3 +614,13 @@ room that still works when Kairos is off. A page rather than a native window kee
 React; a desktop shell (Tauri or WebView2) can wrap the same page later. The room reads files directly
 (`milestones/`, `docs/progress.md`, `mail.jsonl`) instead of new APIs, so it shows any project laid out
 this way, not only Kairos Code.
+
+## 2026-12-10 — The room's window is WebView2 through `wry`, not a Tauri app
+
+`kc room` opens the room in a window of its own with `wry` and `tao`, the window and webview crates under
+Tauri, used directly. The room is already a page that `kc serve` hosts, so the window only needs to show a
+URL. Tauri's bundler, IPC and config would add a second build and app layout for nothing yet. WebView2 is
+Edge's engine and comes with Windows 10/11, so the window gets the same Chromium features as Edge, HTML-in-Canvas
+included where Edge has it. The dependency is Windows-only: on Linux `kc room` opens a browser tab, so
+the Linux build needs no WebKitGTK. If the app later needs a tray icon, global hotkeys or an installer,
+moving to Tauri proper is a wrapper around the same page.

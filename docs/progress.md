@@ -790,3 +790,16 @@
   against this repo, with a sample team mailbox, a stand-in `nvidia-smi` and three sample tasks.
 - Checked in headless Chrome, both render modes: swapping by clicks, moving to an empty spot, hiding, and the
   layout surviving a reload.
+
+## 2026-12-10 — `kc room`: the room as a desktop window; eval teams on the Agents wall
+
+- `kc room` (crate `kc-room`): the room in its own WebView2 window on Windows, a browser tab elsewhere.
+  It takes `kc serve`'s flags and serves the room until the window closes. If something already listens on
+  `--listen`, it uses that `kc serve`. The webview keeps its data (the saved layout) in
+  `<KC_HOME>/room-webview`.
+- `install.ps1` builds the room into `<Prefix>\bin\ui` when Node is there, and adds a "Kairos" Start
+  menu shortcut for `kc room`.
+- The Agents panel now also lists `kc eval` team mailboxes (`<temp>/kc-eval-*-team`, project "eval"). Until
+  now it only saw session teams, so the T3 team runs never showed.
+- Checked: `cargo test`, clippy (Linux, and `kc-room` against x86_64-pc-windows-msvc; the full Windows
+  build runs in CI). The window itself hasn't been opened yet: that needs a Windows desktop.

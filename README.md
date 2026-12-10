@@ -79,6 +79,7 @@ kc ask -P openrouter-qwen4-35b-a3b "Say hello"
 | `kc eval` | Run the benchmark and add a row to `eval/results.csv` |
 | `kc dashboard` | Build `eval/dashboard.html` from the results |
 | `kc serve` | An HTTP API on `127.0.0.1:7878`, with server-sent events and MCP at `/mcp`, and the Kairos room at `/room/` |
+| `kc room` | The Kairos room in its own window (it serves too, unless `kc serve` already is) |
 | `kc mcp` | An MCP server on stdio, so Claude, Kairos or another MCP client can hand kc tasks |
 | `kc profiles`, `kc update` | List the profiles; check for a newer release |
 
@@ -120,9 +121,14 @@ empty spot to move it there, or pick spots from the list. The layout is saved in
 
 ```powershell
 cd ui; npm install; npm run build; cd ..
-kc serve --project "Kairos Code=D:\Files\Projects\Kairos-Code"
-# open http://127.0.0.1:7878/room/
+kc room --project "Kairos Code=D:\Files\Projects\Kairos-Code"
 ```
+
+`kc room` takes the same flags as `kc serve`. It opens the room in a window of its own (WebView2, so Windows
+only; elsewhere it opens a browser tab) and serves it until you close the window. If a `kc serve` is already
+running on that port, it uses that one. `--browser` opens a browser tab instead, and `kc serve` alone serves
+the room at http://127.0.0.1:7878/room/. With Node.js installed, `install.ps1` builds the room next to kc
+and adds a "Kairos" Start menu shortcut that runs `kc room`.
 
 In Chrome or Edge 158+ the panels are real HTML drawn onto the walls (HTML-in-Canvas), so you can type into
 them in 3D. Other browsers get the same room with the panels placed by CSS 3D (`?css` forces this). The
@@ -154,6 +160,7 @@ step needs Python 3 with pytest. `--arm staged` (the default) sends four prompts
 | `kc-server` | the task service behind `kc serve` and `kc mcp`, and the room's desk endpoints |
 | `kc-desktop` | Windows computer use, and the vision calls |
 | `kc-apps` | the Blender and Godot tools |
+| `kc-room` | the room's window (WebView2 on Windows) |
 | `ui/` | the Kairos room (React and plain WebGL2), served by `kc serve` at `/room/` |
 
 ## Docs
