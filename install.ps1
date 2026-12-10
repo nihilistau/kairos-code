@@ -21,7 +21,9 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     Write-Error "kc is built from source with Rust. Install it from https://rustup.rs, open a new terminal, and run this again."
 }
 
-cargo install --locked --force --path (Join-Path $PSScriptRoot "crates\kc-cli") --root $Prefix
+# Its own target folder, so a kc.exe running from target\release (kc serve, kc eval) doesn't block the install.
+cargo install --locked --force --path (Join-Path $PSScriptRoot "crates\kc-cli") --root $Prefix `
+    --target-dir (Join-Path $PSScriptRoot "target\install")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 New-Item -ItemType Directory -Force (Join-Path $Prefix "profiles") | Out-Null
 
