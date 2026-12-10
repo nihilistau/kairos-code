@@ -99,8 +99,21 @@ A client configuration for `kc mcp` over stdio:
 
 Errors come back as `{"error": "…"}` with 400, 401, 404 or 409.
 
+### The Kairos room
+
+`kc serve` also hosts the room (`ui/`) and what its walls read:
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/room/…` | | the built room (`ui/dist`, or `--ui <dir>`); no token needed, it holds none |
+| GET | `/v1/desk/plans` | | `{projects: [{name, root, exists, milestones, progress, live}]}` for each `--project NAME=FOLDER` (default: the `--cwd` project). A milestone (`M4`) is `done` once a `docs/progress.md` heading names it; a track (`E`, `T`) has `reached`, the latest part named. `live` is the newest `.kc/plan.md` files below the folder |
+| GET | `/v1/desk/mail` | | `{home, teams: [{id, project, modified, messages, agents, logs}]}`: the six newest team mailboxes under `<KC_HOME>/sessions` |
+| GET | `/v1/desk/gpu` | | `{available, gpus: [{name, util, mem_used, mem_total, temp, power, power_limit, clock, fan}], time}` from `nvidia-smi`, at most one call per 1.5 s |
+| any | `/kairos/…` | passed on | whatever the Kairos gateway at `--kairos` (default `http://127.0.0.1:8830`, `off` for none) answers, streamed; 502 if it isn't answering |
+
 **Access.** `kc serve` listens on 127.0.0.1 only, unless `--listen` says otherwise. With `--token` (or
-`$KC_SERVE_TOKEN`), every request except `/health` needs `Authorization: Bearer <token>`. Serving beyond
+`$KC_SERVE_TOKEN`), every request except `/health` and the room's files needs `Authorization: Bearer <token>` or a `kc_token`
+cookie with the same value. Open the room once as `/room/?token=…` and it sets the cookie. Serving beyond
 loopback requires a token. A task runs code with your rights in its folder, under the permission rules
 the server was started with, so treat the token like a password.
 

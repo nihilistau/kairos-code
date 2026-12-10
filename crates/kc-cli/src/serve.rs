@@ -38,6 +38,15 @@ pub struct ServeArgs {
     /// Require `Authorization: Bearer <token>` (all but /health).
     #[arg(long, env = "KC_SERVE_TOKEN", hide_env_values = true)]
     pub token: Option<String>,
+    /// The Kairos gateway the room talks to for Shannon's chat, portrait and world (`/kairos/…`).
+    #[arg(long, env = "KC_KAIROS_URL", default_value = "http://127.0.0.1:8830")]
+    pub kairos: String,
+    /// The built Kairos room (default: `ui/dist` next to kc, then in the source tree).
+    #[arg(long)]
+    pub ui: Option<PathBuf>,
+    /// A project whose plans hang in the room, as `NAME=FOLDER` (repeatable; default: the --cwd project).
+    #[arg(long = "project", value_name = "NAME=FOLDER")]
+    pub projects: Vec<String>,
 }
 
 impl TaskArgs {
@@ -107,6 +116,52 @@ pub async fn serve(a: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             ""
         }
     );
-    kc_server::http::serve(tasks, a.listen, a.token).await?;
+    let room = room(&a)?;
+    match &room.ui_dir {
+        Some(d) => eprintln!(
+            "kc serve: the Kairos room at http://{}/room/ ({})",
+            a.listen,
+            d.display()
+        ),
+        None => eprintln!("kc serve: the Kairos room isn't built (npm run build in ui/, or --ui)"),
+    }
+    kc_server::http::serve(tasks, a.listen, a.token, room).await?;
     Ok(())
+}
+
+fn room(a: &ServeArgs) -> Result<kc_server::http::Room, Box<dyn std::error::Error>> {
+    let mut projects = vec![];
+    for p in &a.projects {
+        let (name, dir) = p
+            .split_once('=')
+            .ok_or_else(|| format!("--project wants NAME=FOLDER, got {p:?}"))?;
+        projects.push((name.trim().to_string(), PathBuf::from(dir.trim())));
+    }
+    if projects.is_empty() {
+        let root = root_of(&a.task.cwd)?;
+        let name = root
+            .file_name()
+            .map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned());
+        projects.push((name, root));
+    }
+    let ui_dir = a.ui.clone().or_else(|| {
+        let beside = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.join("ui")));
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ui/dist");
+        [beside, Some(source)]
+            .into_iter()
+            .flatten()
+            .find(|d| d.join("index.html").is_file())
+            .map(|d| d.canonicalize().unwrap_or(d))
+    });
+    let kairos = a.kairos.trim();
+    Ok(kc_server::http::Room {
+        desk: kc_server::desk::Desk {
+            projects,
+            kc_home: kc_config::settings::Settings::user_dir(),
+        },
+        kairos_url: (!kairos.is_empty() && kairos != "off").then(|| kairos.to_string()),
+        ui_dir,
+    })
 }

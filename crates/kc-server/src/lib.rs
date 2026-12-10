@@ -2,6 +2,7 @@
 //! HTTP/SSE (`kc serve`, for the Kairos UI). Both surfaces are the same five operations on [`tasks::Tasks`]:
 //! start a task, read its status, read its events, answer its questions, cancel it.
 
+pub mod desk;
 pub mod http;
 pub mod tasks;
 

@@ -12,6 +12,9 @@ core milestones. Some may move into the plan earlier. Add to this file freely.
   directly, follows progress, answers its questions and reports back. You talk to her; she runs the work.
 - Customisable GUI: panels, layouts, themes, what's shown where. Panels for live plans, agents and their
   mailboxes, model/GPU stats (tok/s, cache hit, VRAM), diffs, terminals, screenshots.
+- First prototype: the Kairos room (`ui/`, at `kc serve`'s `/room/`), a 3D room with these panels live on
+  its walls. Next: diffs, terminals and screenshots as panels; a flat layout beside the 3D one; and a shell
+  (Tauri or WebView2) so it runs as an app.
 
 ## Planner / plan-creation system
 - A dedicated planner that writes plans in the shape that works best for this setup: milestone files with
