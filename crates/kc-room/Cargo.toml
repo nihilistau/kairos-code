@@ -1,0 +1,10 @@
+[package]
+name = "kc-room"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tao = "0.38.0"
+wry = "0.58.2"

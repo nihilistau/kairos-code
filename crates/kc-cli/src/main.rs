@@ -42,6 +42,8 @@ enum Cmd {
     Mcp(serve::TaskArgs),
     /// Serve tasks over HTTP with server-sent events (and MCP at /mcp), for the Kairos UI.
     Serve(serve::ServeArgs),
+    /// Open the Kairos room in its own window (Windows; a browser tab elsewhere), serving it unless kc serve already is.
+    Room(serve::RoomArgs),
     /// Build a static HTML page of the `kc eval` results over time.
     Dashboard(dashboard::DashboardArgs),
     /// List the model profiles kc can use, where each comes from, and whether its key is there.
@@ -131,6 +133,7 @@ fn main() -> ExitCode {
         Some(Cmd::Eval(a)) => rt.block_on(eval::eval(a)),
         Some(Cmd::Mcp(a)) => rt.block_on(serve::mcp(a)),
         Some(Cmd::Serve(a)) => rt.block_on(serve::serve(a)),
+        Some(Cmd::Room(a)) => serve::room_window(a),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,

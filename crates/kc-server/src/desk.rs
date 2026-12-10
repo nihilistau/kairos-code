@@ -3,7 +3,7 @@
 //! - **Plans**: each project's milestones (`milestones/*.md`), which of them its `docs/progress.md` says are
 //!   done, its latest progress entries, and the newest live `.kc/plan.md` an orchestrator wrote.
 //! - **Agents and their mailboxes**: teams keep one `mail.jsonl` per team in
-//!   `<KC_HOME>/sessions/<project>/<session>-team/`.
+//!   `<KC_HOME>/sessions/<project>/<session>-team/`; `kc eval` teams keep theirs in `<temp>/kc-eval-*-team/`.
 //! - **GPU**: `nvidia-smi`.
 //!
 //! Everything here only reads. Paths that don't exist are skipped, so the room works on any machine.
@@ -43,7 +43,7 @@ impl Desk {
     }
 
     pub fn mail(&self) -> Value {
-        mailboxes(self.kc_home.as_deref(), 6, 40)
+        mailboxes(self.kc_home.as_deref(), Some(&std::env::temp_dir()), 6, 40)
     }
 }
 
@@ -286,14 +286,35 @@ fn tail_jsonl(p: &Path, n: usize) -> Vec<Value> {
     out
 }
 
-/// The newest teams' mailboxes, with who sent and got how much.
-pub fn mailboxes(home: Option<&Path>, teams: usize, per_team: usize) -> Value {
+/// The newest teams' mailboxes, with who sent and got how much: sessions' teams under `home`, and
+/// `kc eval`'s teams (`kc-eval-*-team`) in `eval_dir`, listed as project "eval".
+pub fn mailboxes(
+    home: Option<&Path>,
+    eval_dir: Option<&Path>,
+    teams: usize,
+    per_team: usize,
+) -> Value {
     let mut out = json!({"home": home.map(|h| h.display().to_string()), "teams": []});
-    let Some(sessions) = home.map(|h| h.join("sessions")) else {
-        return out;
-    };
     let mut found: Vec<(f64, String, PathBuf)> = vec![];
-    for proj in std::fs::read_dir(&sessions).into_iter().flatten().flatten() {
+    for team in eval_dir
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = team.file_name().to_string_lossy().into_owned();
+        let mail = team.path().join("mail.jsonl");
+        if name.starts_with("kc-eval-") && name.ends_with("-team") && mail.is_file() {
+            found.push((mtime(&mail), "eval".into(), team.path()));
+        }
+    }
+    let sessions = home.map(|h| h.join("sessions"));
+    for proj in sessions
+        .iter()
+        .filter_map(|s| std::fs::read_dir(s).ok())
+        .flatten()
+        .flatten()
+    {
         let pname = proj.file_name().to_string_lossy().into_owned();
         for team in std::fs::read_dir(proj.path())
             .into_iter()
@@ -504,7 +525,25 @@ mod tests {
         )
         .unwrap();
         std::fs::write(team.join("w1.jsonl"), "").unwrap();
-        let m = mailboxes(Some(d.path()), 6, 40);
+        let eval = d.path().join("tmp/kc-eval-20261210-0316-team");
+        std::fs::create_dir_all(&eval).unwrap();
+        std::fs::write(
+            eval.join("mail.jsonl"),
+            "{\"type\":\"mail\",\"from\":\"lead\",\"to\":\"w1\",\"kind\":\"brief\",\"text\":\"x\"}\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(d.path().join("tmp/other-team")).unwrap();
+        // The session team is newer, so it comes first.
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        std::fs::File::options()
+            .append(true)
+            .open(team.join("mail.jsonl"))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let m = mailboxes(Some(d.path()), Some(&d.path().join("tmp")), 6, 40);
+        assert_eq!(m["teams"].as_array().unwrap().len(), 2);
+        assert_eq!(m["teams"][1]["project"], "eval");
         let t = &m["teams"][0];
         assert_eq!(t["project"], "proj");
         assert_eq!(t["messages"].as_array().unwrap().len(), 2);
@@ -513,7 +552,7 @@ mod tests {
             json!({"id": "lead", "sent": 1, "got": 1, "last": "do it"})
         );
         assert_eq!(t["logs"], json!(["w1"]));
-        assert_eq!(mailboxes(None, 6, 40)["teams"], json!([]));
+        assert_eq!(mailboxes(None, None, 6, 40)["teams"], json!([]));
     }
 
     #[test]
