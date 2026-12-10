@@ -111,9 +111,12 @@ The modes are `default`, `accept-edits`, `plan` (read-only) and `bypass`, which 
 ### The Kairos room
 
 The first prototype of the desktop app that holds Kairos and Kairos Code together (`docs/IDEAS.md`). It's a 3D
-room with live panels on the walls: Shannon's portrait, her chat and her world, then plans, Kairos Code tasks,
-agents and their mailboxes, and the GPU. Press 1 to 7 or click a panel to walk up to it, Esc to step back, and
-T to tour the walls.
+room with live panels on the walls: Shannon's portrait and her chat, then plans, Kairos Code tasks, agents and
+their mailboxes, and the GPU. Press 1 to 6 or click a panel to walk up to it, Esc to step back, and T to tour
+the walls. Press A (or Arrange) to move panels around: click a panel, then another panel to swap them or an
+empty spot to move it there, or pick spots from the list. The layout is saved in the browser.
+
+![The Kairos room: the camera moving from panel to panel](docs/img/kairos-room.gif)
 
 ```powershell
 cd ui; npm install; npm run build; cd ..

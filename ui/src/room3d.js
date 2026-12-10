@@ -220,7 +220,9 @@ function roomMesh() {
   return new Float32Array(out)
 }
 
-export function createRoom(canvas, { overlay, panels, theme = {}, onFocus } = {}) {
+// Panels can move: change a panel's center, yaw, w or h (or set `hidden`) in place, then call refresh().
+// While arranging, clicks go to onPick(i) instead of walking up to the panel.
+export function createRoom(canvas, { overlay, panels, theme = {}, onFocus, onPick } = {}) {
   const useHic = supportsHtmlInCanvas() && !new URLSearchParams(location.search).has('css')
   const gl = canvas.getContext('webgl2', { antialias: true, premultipliedAlpha: true, alpha: false })
   if (!gl) throw new Error('This browser has no WebGL2.')
@@ -306,13 +308,14 @@ export function createRoom(canvas, { overlay, panels, theme = {}, onFocus } = {}
   const fovy = 52 * Math.PI / 180
   const rest = { eye: [0, 1.6, 2.6], at: [0, 1.5, -4] }
   let pose = { eye: rest.eye.slice(), at: rest.at.slice() }
-  let from = null, target = null, t0 = 0, focused = -1, tour = false, tourNext = 0
+  let from = null, target = null, t0 = 0, focused = -1, tour = false, tourNext = 0, arranging = false
   const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
   const lerp = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t)
 
   const goTo = (pp, dur = 1600) => { from = { eye: pose.eye.slice(), at: pose.at.slice() }; target = pp; t0 = performance.now(); return dur }
   let moveDur = 1600
   const focus = (i) => {
+    if (i >= 0 && panels[i]?.hidden) return
     focused = i
     const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight)
     moveDur = goTo(i < 0 ? rest : focusPose(panels[i], fovy, aspect))
@@ -365,9 +368,14 @@ export function createRoom(canvas, { overlay, panels, theme = {}, onFocus } = {}
   const onMove = (e) => { const r = canvas.getBoundingClientRect(); mouse = [e.clientX - r.left, e.clientY - r.top] }
   const onLeave = () => { mouse = null }
   const onDown = (e) => {
-    if (e.target.closest?.('.desk-hud')) return
+    if (e.target.closest?.('.desk-hud, .desk-arrange')) return
     const r = canvas.getBoundingClientRect()
     const i = pick(e.clientX - r.left, e.clientY - r.top)
+    if (arranging) {
+      // Arranging: a click picks a panel up or puts it down; the panel's own controls don't get it.
+      if (i >= 0) { e.preventDefault(); e.stopPropagation(); onPick?.(i) }
+      return
+    }
     if (i !== focused) { tour = false; focus(i); if (i >= 0) e.preventDefault() }
   }
   host.addEventListener('pointermove', onMove)
@@ -397,7 +405,8 @@ export function createRoom(canvas, { overlay, panels, theme = {}, onFocus } = {}
       pose = { eye: [f.eye[0] + Math.sin(t * 0.3) * 0.015, f.eye[1] + Math.sin(t * 0.23) * 0.01, f.eye[2]], at: f.at }
     }
     if (tour && now > tourNext && !target) {
-      const nextI = (focused + 1) % (panels.length + 1)
+      let nextI = (focused + 1) % (panels.length + 1)
+      while (nextI < panels.length && panels[nextI].hidden) nextI = (nextI + 1) % (panels.length + 1)
       focus(nextI === panels.length ? -1 : nextI)
       tourNext = now + 9000
     }
@@ -409,7 +418,7 @@ export function createRoom(canvas, { overlay, panels, theme = {}, onFocus } = {}
     // Panel geometry: hit testing (HTML-in-Canvas) or the CSS fallback, same matrix.
     const hover = mouse ? pick(mouse[0], mouse[1]) : -1
     state.forEach((s, i) => {
-      s.visible = inFront(s.p, viewProj)
+      s.visible = !s.p.hidden && inFront(s.p, viewProj)
       s.mat = elementToScreen(s.p, viewProj, W, H)
       s.hover += ((i === hover || i === focused ? 1 : 0) - s.hover) * 0.12
       if (useHic) {
@@ -437,11 +446,12 @@ export function createRoom(canvas, { overlay, panels, theme = {}, onFocus } = {}
     gl.uniform3fv(roomP.u.uBase, col.base)
     gl.uniform3fv(roomP.u.uAccent, col.accent)
     gl.uniform3fv(roomP.u.uWarm, col.warm)
-    const n = Math.min(MAX_LIGHTS, state.length)
+    const lit = state.filter((s) => !s.p.hidden).slice(0, MAX_LIGHTS)
+    const n = lit.length
     gl.uniform1i(roomP.u.uCount, n)
     const lc = [], lr = [], ln = [], ls = [], lcol = []
     for (let i = 0; i < n; i++) {
-      const s = state[i], b = panelBasis(s.p)
+      const s = lit[i], b = panelBasis(s.p)
       lc.push(...s.p.center); lr.push(...b.right); ln.push(...b.normal)
       ls.push(s.p.w / 2, s.p.h / 2, 0.55 + 0.45 * s.hover, 0)
       lcol.push(...(s.p.glow || col.accent))
@@ -464,6 +474,7 @@ export function createRoom(canvas, { overlay, panels, theme = {}, onFocus } = {}
     for (const pass of [1, 0]) {
       if (pass === 1) { gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false) } else { gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(true) }
       for (const s of state) {
+        if (s.p.hidden) continue
         const b = panelBasis(s.p)
         const lift = 0.004
         gl.uniform3f(panelP.u.uTL, b.tl[0] + b.normal[0] * lift, b.tl[1], b.tl[2] + b.normal[2] * lift)
@@ -507,6 +518,14 @@ export function createRoom(canvas, { overlay, panels, theme = {}, onFocus } = {}
     get focused() { return focused },
     setGlow(i, c) { if (state[i]) state[i].p.glow = c },
     setTour(on) { tour = on; tourNext = 0; if (!on && focused >= 0) focus(-1) },
+    setArranging(on) { arranging = on; if (on) { tour = false; if (focused >= 0) focus(-1) } },
+    get arranging() { return arranging },
+    // After panels moved, resized or were hidden: re-snapshot them and re-aim a focused camera.
+    refresh() {
+      if (focused >= 0 && panels[focused].hidden) focus(-1)
+      else if (focused >= 0) focus(focused)
+      if (useHic) { for (const s of state) s.has = false; canvas.requestPaint() }
+    },
     get touring() { return tour },
     destroy() {
       stopped = true
