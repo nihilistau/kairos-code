@@ -65,6 +65,8 @@ passed, and edited code.
   report in the next brief and pass `max_turns 30` for a known fix. After two in a row it says to change
   the approach: the simplest design that meets the spec, or smaller pieces.
 - Reviewers get 30 turns (`--reviewer-turns`) and write only under `.kc/`.
+- A command killed at its timeout twice is not run again (any agent, any `timeout_s`); each of the second
+  timeout and a refused retry is 3 points.
 - The orchestrator's note: whoever builds a piece writes its tests; acceptance checks are commands; a small
   `max_turns` for a known fix.
 

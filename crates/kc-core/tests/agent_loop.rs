@@ -531,6 +531,36 @@ async fn a_repeated_call_with_the_same_result_is_pointed_out() {
     assert_eq!(a.totals.repeats, 1);
 }
 
+#[tokio::test]
+async fn a_command_that_timed_out_twice_is_not_run_a_third_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cmd, rule) = if cfg!(windows) {
+        ("Start-Sleep 20", "Shell(Start-Sleep:*)")
+    } else {
+        ("sleep 20", "Shell(sleep:*)")
+    };
+    // The same command with a longer timeout each time, as a worker did for 16 minutes in a T4 run.
+    let slow = |t: u64| tool_call("shell", json!({"command": cmd, "timeout_s": t}), 900, 0);
+    let (url, seen) = serve(vec![slow(1), slow(2), slow(3), answer("Open.", 950, 900)]).await;
+    let mut a = agent(url, dir.path(), Mode::Default, &[rule], RunLog::none());
+    let t0 = std::time::Instant::now();
+    a.run("Go.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    let last = |i: usize| -> String {
+        seen[i]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(last(1).contains("killed after 1s") && !last(1).contains("will not be run again"));
+    assert!(last(2).contains("timeout 2 times"), "{}", last(2));
+    assert!(last(3).starts_with("not run:"), "{}", last(3));
+    assert!(t0.elapsed().as_secs() < 15, "the third call ran");
+    assert_eq!(a.totals.repeats, 2);
+}
+
 /// Runs seven shell calls and an answer on an 8-turn budget and returns, per request, the user notes after the task.
 async fn notes_per_request(nudge_at: f32) -> Vec<Vec<String>> {
     let dir = tempfile::tempdir().unwrap();
