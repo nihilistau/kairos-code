@@ -916,3 +916,17 @@
   80-turn worker each time; a smaller default budget for fix-up briefs, or a handover that the next worker
   starts from, would cut the long runs.
 
+## 2026-12-12 — M10 live check: a Claude Code worker (done when: met)
+
+- On Beast, `kc run -P qwen4-35b-engine --worker harness:claude-code --max-spend 2 --mode accept-edits
+  --allow "Shell(python:*)"` in a scratch project with one failing test, started from inside a Claude Code
+  session (its `CLAUDE_*` variables set): the local orchestrator (12 requests) planned, delegated once and ran
+  the tests itself; the Claude Code worker fixed `shapes.py` and reported in 19.6 s, 6 turns, $0.33 of the $2
+  cap. 2 tests passed. 98 s in all. The brief and report are in the team's `mail.jsonl`.
+- Before `env_remove`, the same setup failed with "Not logged in": `claude` took the parent session's
+  variables over its own login.
+- Not exercised: the `.cmd` path (Claude Code on Beast is a native `claude.exe`), and the `pi`, `codex` and
+  `opencode` files against the real programs.
+- Next: the team track's long runs (workers that run to their turn cap); the remaining `docs/IDEAS.md` items
+  (planner, phone control).
+
