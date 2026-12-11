@@ -9,6 +9,10 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+- **Teams stop workers that go in circles (T4).** A subagent with 8 points of repeated work is stopped and
+  reports (`--stall-after`); the orchestrator is told how to hand the piece on and, after two unfinished
+  subagents in a row, to change the approach. Reviewers get 30 turns (`--reviewer-turns`) and write only under
+  `.kc/`. A command killed at its timeout twice is not run a third time, whatever timeout it asks for.
 - **The room is a working app.** Two views of the same panels: the 3D room and a standard layout with a
   sidebar and columns of panels that can be added, closed, folded, dragged and resized. The Kairos Code panel
   shows a thread live (messages, tool calls with their results, permission prompts and questions answered in

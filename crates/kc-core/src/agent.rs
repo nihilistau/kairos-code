@@ -56,6 +56,12 @@ pub struct Config {
     /// Writes outside this folder (relative to the project root) are refused: a team's orchestrator keeps
     /// to `.kc/` and sends code changes to workers. None: no limit beyond the permissions.
     pub writes_under: Option<std::path::PathBuf>,
+    /// What a refused write says, instead of the orchestrator's "delegate it" note.
+    pub writes_note: Option<String>,
+    /// Stop the run as stalled once this many points of repeated work have built up: a call that returned
+    /// what it returned before is 1, a pointed-out circle of calls is 3. 0 is off; teams turn it on for
+    /// subagents, whose orchestrator can change the approach.
+    pub stall_after: u32,
 }
 
 impl Config {
@@ -102,6 +108,8 @@ impl Default for Config {
             role_note: None,
             turn_nudge_at: 0.0,
             writes_under: None,
+            writes_note: None,
+            stall_after: 0,
         }
     }
 }
@@ -207,6 +215,8 @@ pub enum StopReason {
     /// The team's cloud spending cap was reached.
     SpendCap,
     ContextFull,
+    /// Going in circles: `Config::stall_after` points of repeated calls.
+    Stalled,
     Cancelled,
 }
 
@@ -302,8 +312,12 @@ pub struct Agent {
     last_task: String,
     /// Tool calls since the last compaction: call (name and arguments) to (times, hash of the result).
     calls_seen: std::collections::HashMap<String, (u32, u64)>,
+    /// How often each command was killed at its timeout, whatever timeout it asked for.
+    timed_out: std::collections::HashMap<String, u32>,
     /// Hashes of the newest calls (name and arguments), for spotting a run going in a circle.
     recent_calls: Vec<u64>,
+    /// Points of repeated work so far (see `Config::stall_after`).
+    stall_points: u32,
 }
 
 /// Below this many free tokens the loop stops instead of sending another request.
@@ -329,6 +343,15 @@ pub fn turn_nudge(left: u32, max_turns: u32) -> String {
 
 /// The longest circle of calls the agent is told about.
 const MAX_CYCLE: usize = 12;
+
+/// A call without the timeout it asked for, so the same command with a longer timeout is the same call.
+fn timeout_key(name: &str, args: &Value) -> String {
+    let mut a = args.clone();
+    if let Some(o) = a.as_object_mut() {
+        o.remove("timeout_s");
+    }
+    format!("{name} {a}")
+}
 
 /// The length of a circle the newest calls close: the smallest p (2 to `MAX_CYCLE`) whose last p calls
 /// are the p before them again, in order. A single call made twice is `note_repeat`'s business.
@@ -441,7 +464,9 @@ impl Agent {
             auto_compact_off: false,
             last_task: String::new(),
             calls_seen: Default::default(),
+            timed_out: Default::default(),
             recent_calls: Vec::new(),
+            stall_points: 0,
         }
     }
 
@@ -563,6 +588,9 @@ impl Agent {
         let full = kc_tools::normalize(&root.join(&path));
         if full.starts_with(kc_tools::normalize(&root.join(dir))) {
             return None;
+        }
+        if let Some(n) = &self.cfg.writes_note {
+            return Some(n.clone());
         }
         Some(format!(
             "you write only under {}: give code changes to a worker with delegate (or send its work back              with notes) instead of making them yourself",
@@ -732,6 +760,11 @@ impl Agent {
             }
             if *turns >= self.cfg.max_turns {
                 break StopReason::MaxTurns;
+            }
+            if self.cfg.stall_after > 0 && self.stall_points >= self.cfg.stall_after {
+                self.log
+                    .write("stalled", json!({"points": self.stall_points}));
+                break StopReason::Stalled;
             }
             if self
                 .cfg
@@ -1202,6 +1235,20 @@ impl Agent {
             });
             return format!("not permitted: {reason}{hint}. Try another way or finish without it.");
         }
+        let slow_key = timeout_key(name, args);
+        if self.timed_out.get(&slow_key).copied().unwrap_or(0) >= 2 {
+            // Each further try costs a whole timeout of wall time and tells the model nothing new.
+            self.totals.repeats += 1;
+            self.stall_points += 3;
+            self.log.write(
+                "timeout_repeat",
+                json!({"tool": name, "args": args, "ran": false}),
+            );
+            return "not run: this same command was already killed at its timeout twice, and it would be \
+                    again. Waiting longer is not the answer. Make the work smaller (a smaller input, one \
+                    case), fix what makes it slow, or finish and report it as open."
+                .into();
+        }
         let summary = summarize(name, args);
         on(Event::ToolStart {
             name: name.into(),
@@ -1233,6 +1280,23 @@ impl Agent {
             ok,
             preview: kc_tools::clip(&text, 2000),
         });
+        if ok && text.trim_end().ends_with("timeout]") && text.contains("[killed after ") {
+            let n = self.timed_out.entry(slow_key).or_insert(0);
+            *n += 1;
+            if *n >= 2 {
+                self.totals.repeats += 1;
+                self.stall_points += 3;
+                self.log.write(
+                    "timeout_repeat",
+                    json!({"tool": name, "args": args, "ran": true}),
+                );
+                return format!(
+                    "{text}\n[This same command has now been killed at its timeout {n} times. A longer \
+                     timeout will not help and it will not be run again. Make the work smaller (a smaller \
+                     input, one case) or fix what makes it slow.]"
+                );
+            }
+        }
         self.note_repeat(name, args, text)
     }
 
@@ -1273,6 +1337,7 @@ impl Agent {
             // start over, so the same circle is pointed out again only after two more rounds
             self.recent_calls.clear();
             self.totals.repeats += 1;
+            self.stall_points += 3;
             self.log.write("cycle", json!({"tool": name, "period": p}));
             return format!(
                 "{text}
@@ -1289,6 +1354,7 @@ impl Agent {
             return text;
         }
         self.totals.repeats += 1;
+        self.stall_points += 1;
         self.log.write(
             "repeat",
             json!({"tool": name, "args": args, "times": times}),

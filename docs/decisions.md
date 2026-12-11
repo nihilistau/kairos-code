@@ -669,3 +669,27 @@ note. Choosing `--worker harness:NAME` is the user's grant: the harness then wor
 permissions (the Claude Code file accepts edits only; widening it is an edit to the file), not kc's rules,
 which can't see inside it. The brief goes in on stdin or in a file by default, not as an argument, because
 npm's `.cmd` shims on Windows run through `cmd.exe`, where a brief's quotes and newlines are not safe.
+
+## 2026-12-12 — A stalled subagent is stopped, not nudged again
+
+T1's budget note and T2's circle note tell a worker it is repeating itself. In the 9.5-hour T3 run they fired
+dozens of times (one worker: 8 circle notes and 23 repeat notes) and changed nothing: a model that is stuck
+reads the note and makes the same call. So the harness now acts on its own count. At 8 points of repeated
+work (repeat 1, circle 3) a team's subagent is stopped and asked for a report, and the decision goes back to
+the orchestrator, which has the plan and a fresh view. The threshold comes from that run: workers that
+finished had 0 or 1 repeat notes, the ones that got nowhere 9 to 31. It is off for solo runs, where there is
+nobody to hand the decision to, and `--stall-after 0` turns it off for teams. The orchestrator gets a second
+push from the harness, because it re-briefed the same repair five times: after two unfinished subagents in a
+row, the `wait` result tells it to change the design or split the piece. Reviewers are capped at 30 turns
+and kept to `.kc/`, because a review that edits code is an unreviewed change.
+
+
+## 2026-12-12 — A command that timed out twice is not run again
+
+In the second OpenRouter run with T4 a worker ran the same timing command three times with timeouts of 300,
+600 and 600 seconds, after measuring that it could not finish. The repeat check missed it: the arguments
+differed by `timeout_s` and the outputs by the number in "killed after". Model turns took 2 seconds; the
+waits took 25 minutes. So timeouts are counted per command with `timeout_s` left out. The second one adds a
+note and 3 stall points, and a third attempt is refused without running, for every agent and not only team
+workers, because a wait of up to 30 minutes for a known answer is never what the user wants. A command that
+is slow for a reason that changes (a server starting) can still be run with different arguments.

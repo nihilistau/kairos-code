@@ -56,6 +56,8 @@ pub struct TeamConfig {
     pub instructions: Option<Instructions>,
     /// The skill and memory indexes, for subagents' system prompts (their tools come with `tools`).
     pub knowledge: Option<String>,
+    /// Repeated-work points at which a subagent is stopped as stalled (0: never). See `TEAM_STALL_AFTER`.
+    pub stall_after: u32,
     /// Subagents' events, tagged with their id, for printing.
     pub events: Option<mpsc::UnboundedSender<(String, Event)>>,
     pub compact_at: f32,
@@ -66,7 +68,8 @@ pub struct TeamConfig {
 pub const ORCHESTRATOR_NOTE: &str = "You are the orchestrator of a small team. Break the task into pieces and \
 write them to .kc/plan.md: one line per task with its owner and an acceptance check. Give each piece to a worker \
 with `delegate`: a self-contained brief (the worker sees nothing of this conversation) and the files in scope. \
-Leave max_turns out unless the piece is small: a worker that runs out stops mid-task. Workers share this project folder and run one at a time on the local model. Answer their questions \
+Leave max_turns out for a piece that builds something new; pass a small max_turns for a known fix. Whoever \
+builds a piece also writes its tests, and each acceptance check is a command whose output shows pass or fail. Workers share this project folder and run one at a time on the local model. Answer their questions \
 with `reply`. Check each result yourself or delegate a check to a `reviewer` against the acceptance check, send \
 work back with notes if it fails, and tick the task in .kc/plan.md when it passes. You write only under .kc/ \
 (the plan, notes): every change to the project's code or tests goes to a worker, even a one-line fix. Finish \
@@ -80,13 +83,27 @@ pub const HANDOVER_PROMPT: &str = "You are out of budget and must stop now; do n
 for the orchestrator: what you finished (files), what you checked and what it showed, what is unfinished or \
 failing and what you were about to do next.";
 
+/// Sent to a subagent stopped for going in circles, for its last word.
+pub const STALLED_PROMPT: &str = "You have been stopped because you kept repeating the same calls with the same results; do not call tools. Write your report for the orchestrator: what works now (files), exactly what still fails (the command and its output), what you tried that did not change it, and whether the approach itself looks wrong.";
+
+/// How a stalled subagent's stop reads in the orchestrator's `wait` result.
+pub const STALLED_STOP: &str = "stopped for going in circles (repeated calls, no progress)";
+
+/// Repeated-work points (`Config::stall_after`) at which a subagent is stopped: 8 identical results, or two
+/// pointed-out circles and two repeats. In the 12-11 team run the workers that got nowhere had 9 to 31
+/// repeat notes each; the ones that finished had 0 or 1.
+pub const TEAM_STALL_AFTER: u32 = 8;
+
+/// Turns a fix-up or review gets when the brief doesn't say: enough to apply a known fix and check it.
+pub const REVIEWER_TURNS: u32 = 30;
+
 /// When a team's agents get their one note about the turns they have left.
 pub const TEAM_NUDGE_AT: f32 = 0.75;
 
 fn subagent_note(role: &str, max_turns: u32) -> String {
     let what = if role == "reviewer" {
         "You are a reviewer subagent. Check the work described in the brief against its acceptance check: read \
-         the code, run the tests or commands that prove it. Don't change files unless the brief says so. End with \
+         the code, run the tests or commands that prove it. You don't change the project's files (scratch checks go under .kc/). End with \
          PASS or FAIL on the first line, then what you checked and, for FAIL, what has to change."
     } else {
         "You are a worker subagent. Do the task in the brief and nothing else. Check your work (build, run the \
@@ -125,6 +142,8 @@ pub struct Team {
     cfg: TeamConfig,
     subs: Mutex<HashMap<String, Sub>>,
     next: AtomicU32,
+    /// Subagents in a row that stopped without finishing.
+    unfinished: AtomicU32,
     mail: Mutex<RunLog>,
     /// Totals of finished subagents, for the run's summary.
     pub finished: Mutex<Vec<(String, String, Totals)>>,
@@ -138,6 +157,7 @@ impl Team {
             cfg,
             subs: Mutex::default(),
             next: AtomicU32::new(1),
+            unfinished: AtomicU32::new(0),
             mail: Mutex::new(mail),
             finished: Mutex::default(),
         }))
@@ -214,6 +234,16 @@ impl Team {
         cfg.knowledge = self.cfg.knowledge.clone();
         cfg.role_note = Some(subagent_note(&role, max_turns));
         cfg.turn_nudge_at = TEAM_NUDGE_AT;
+        cfg.stall_after = self.cfg.stall_after;
+        if role == "reviewer" {
+            // A reviewer reports; changes go back through the orchestrator to a worker.
+            cfg.writes_under = Some(ORCHESTRATOR_WRITES.into());
+            cfg.writes_note = Some(
+                "you are reviewing, not fixing: write only under .kc/ (scratch checks) and put what has to \
+                 change in your report"
+                    .into(),
+            );
+        }
         let log = RunLog::to_file(&self.cfg.dir.join(format!("{id}.jsonl")))
             .map_err(|e| e.to_string())?;
         let mut agent = Agent::new(
@@ -280,10 +310,14 @@ impl Team {
             let res = agent.run(&brief, &mut on, &cancel).await;
             // Out of budget mid-task, the last thing said is usually "let me check…": ask for a handover so the
             // orchestrator gets the state of the work instead of redoing it. The answer becomes the report.
-            if let Ok(StopReason::MaxTurns | StopReason::TokenBudget | StopReason::ContextFull) =
-                res
-            {
-                agent.wrap_up(HANDOVER_PROMPT, &mut on, &cancel).await;
+            match res {
+                Ok(StopReason::MaxTurns | StopReason::TokenBudget | StopReason::ContextFull) => {
+                    agent.wrap_up(HANDOVER_PROMPT, &mut on, &cancel).await;
+                }
+                Ok(StopReason::Stalled) => {
+                    agent.wrap_up(STALLED_PROMPT, &mut on, &cancel).await;
+                }
+                _ => {}
             }
             agent.leave_slot().await;
             let (text, stop) = match res {
@@ -304,6 +338,7 @@ impl Team {
                         StopReason::TokenBudget => "token budget used up",
                         StopReason::SpendCap => "spending cap reached",
                         StopReason::ContextFull => "context full",
+                        StopReason::Stalled => STALLED_STOP,
                         StopReason::Cancelled => "cancelled",
                     };
                     (text, stop.to_owned())
@@ -429,6 +464,7 @@ impl Team {
                             String::new()
                         }
                     ));
+                    s.push_str(&self.after_report(id, &role, &stop));
                     self.finished.lock().expect("finished lock").push((
                         id.to_owned(),
                         role,
@@ -437,6 +473,36 @@ impl Team {
                     return Ok(s);
                 }
             }
+        }
+    }
+
+    /// What the orchestrator is told after a report that isn't a clean finish: how to hand the piece on,
+    /// and, after two in a row, to change the approach instead of sending the same fix again.
+    fn after_report(&self, id: &str, role: &str, stop: &str) -> String {
+        if stop == "done" {
+            // A finished review says nothing about whether the piece is fixed.
+            if role != "reviewer" {
+                self.unfinished.store(0, Ordering::Relaxed);
+            }
+            return String::new();
+        }
+        if stop.starts_with("cancelled") || stop.starts_with("error") {
+            return String::new();
+        }
+        let n = self.unfinished.fetch_add(1, Ordering::Relaxed) + 1;
+        if n >= 2 {
+            format!(
+                "\n[{n} subagents in a row have stopped without finishing. Don't send the same fix again. \
+                 Change the approach: pick the simplest design that meets the spec for this piece (replace \
+                 the part that keeps failing instead of repairing it), or split it into smaller pieces, each \
+                 with a test command as its check.]"
+            )
+        } else {
+            format!(
+                "\n[{id} did not finish. Check the state yourself before delegating again. If you hand the \
+                 rest on, quote this report in the brief word for word, name the failing command, and pass \
+                 max_turns {REVIEWER_TURNS} for a known fix.]"
+            )
         }
     }
 

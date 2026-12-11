@@ -49,3 +49,27 @@ inside allowed; three team runs on the engine are recorded against the earlier t
 Done 2026-12-11: three runs scored 75, 75 and 74 with no orchestrator edits outside `.kc/`
 (`docs/progress.md`). Wall time still swings from 1.7 to 9.5 hours, from workers running to their turn cap.
 
+## T4 — Stop workers that go in circles; change the approach after two failures
+
+T3's third run scored 74/75 but took 9.5 hours (`docs/progress.md`, 2026-12-12). No delegate passed
+`max_turns`, so all ten subagents had 80 turns, and six used them all. One worker rewrote a trace script 20
+times and edited no source (8 circle notes, 23 repeat notes, none of which changed what it did). Four more
+in a row were sent to repair the same hand-written stack machine, which the plan had asked for; the fast runs
+kept ordinary recursion and were right first time. The reviewer took 2.5 hours on a suite that already
+passed, and edited code.
+
+- A subagent is stopped as stalled at 8 points of repeated work (a call that returned what it returned
+  before is 1, a pointed-out circle is 3; `--stall-after`, 0 is off). It gets one last request for a report:
+  what works, the failing command and output, what it tried, whether the approach looks wrong.
+- After a subagent that didn't finish, the orchestrator's `wait` result says to check the state, quote the
+  report in the next brief and pass `max_turns 30` for a known fix. After two in a row it says to change
+  the approach: the simplest design that meets the spec, or smaller pieces.
+- Reviewers get 30 turns (`--reviewer-turns`) and write only under `.kc/`.
+- A command killed at its timeout twice is not run again (any agent, any `timeout_s`); each of the second
+  timeout and a refused retry is 3 points.
+- The orchestrator's note: whoever builds a piece writes its tests; acceptance checks are commands; a small
+  `max_turns` for a known fix.
+
+Done when: a team test shows a stalled worker stopped and reported, the two notes, and a reviewer's write
+refused; team runs with T4 are recorded against T3's three (requests, wall time, score).
+

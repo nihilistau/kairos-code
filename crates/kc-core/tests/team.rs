@@ -104,6 +104,7 @@ async fn orchestrator_delegates_answers_and_gets_a_report() {
         approver: None,
         instructions: None,
         knowledge: None,
+        stall_after: 0,
         events: None,
         compact_at: 0.0,
         tools: Vec::new(),
@@ -323,6 +324,7 @@ async fn a_worker_out_of_turns_hands_over() {
         approver: None,
         instructions: None,
         knowledge: None,
+        stall_after: 0,
         events: None,
         compact_at: 0.0,
         tools: Vec::new(),
@@ -425,6 +427,7 @@ turns = "num_turns"
         approver: None,
         instructions: None,
         knowledge: None,
+        stall_after: 0,
         events: None,
         compact_at: 0.0,
         tools: Vec::new(),
@@ -471,4 +474,131 @@ turns = "num_turns"
         (done[0].0.as_str(), done[0].1.as_str(), done[0].2.requests),
         ("w1", "worker", 3)
     );
+}
+
+/// T4: a worker that keeps getting the same result is stopped and asked for its last word; the orchestrator
+/// is told how to hand the piece on, and after two in a row to change the approach. A reviewer's write to
+/// the project is refused.
+#[tokio::test]
+async fn stalled_workers_are_stopped_and_reviewers_do_not_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proj");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "same\n").unwrap();
+    let read = || tool_call("read", json!({"path": "a.txt"}), 900, 0);
+    let (url, seen) = serve(vec![
+        tool_call("delegate", json!({"task": "Fix a."}), 900, 0),
+        read(),
+        read(),
+        read(),
+        answer("Still failing: a.txt says same.", 950, 900),
+        tool_call("delegate", json!({"task": "Fix a again."}), 1000, 900),
+        read(),
+        read(),
+        read(),
+        answer("Same result.", 950, 900),
+        tool_call(
+            "delegate",
+            json!({"task": "Review a.", "role": "reviewer"}),
+            1100,
+            1000,
+        ),
+        tool_call(
+            "write",
+            json!({"path": "a.txt", "content": "fixed\n"}),
+            900,
+            0,
+        ),
+        answer("FAIL\na.txt is wrong.", 950, 900),
+        answer("Gave up.", 1200, 1100),
+    ])
+    .await;
+    let mut settings = Settings::default();
+    settings
+        .add_flags(Some(Mode::AcceptEdits), &[], &[], &[])
+        .unwrap();
+    let policy = Policy {
+        settings,
+        root: root.clone(),
+        bypass_allowed: false,
+    };
+    let p = profile(&url);
+    let team = Team::new(TeamConfig {
+        root: root.clone(),
+        roles: [(
+            "worker".to_owned(),
+            RoleSpec {
+                profile: p.clone(),
+                harness: None,
+                max_turns: 10,
+                max_total_tokens: None,
+                wall: None,
+            },
+        )]
+        .into(),
+        policy: policy.clone(),
+        dir: dir.path().join("team"),
+        spend: Arc::new(Spend::default()),
+        slots: Arc::new(SlotRegistry::new("test-stall", false)),
+        approver: None,
+        instructions: None,
+        knowledge: None,
+        stall_after: 2,
+        events: None,
+        compact_at: 0.0,
+        tools: Vec::new(),
+    })
+    .unwrap();
+    let mut cfg = Config::from_profile(&p);
+    cfg.compact_at = 0.0;
+    let mut orch = Agent::new(
+        Backend::from_profile(&p).unwrap(),
+        kc_tools::Ctx::new(&root),
+        policy,
+        cfg,
+        RunLog::none(),
+    );
+    for t in team.tools() {
+        orch.add_async_tool(t);
+    }
+    let stop = orch
+        .run("Fix a.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::Done);
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 14);
+    let results = tool_results(&seen[13]);
+    assert!(
+        results[0].contains("stopped for going in circles")
+            && results[0].contains("Still failing: a.txt says same.")
+            && results[0].contains("w1 did not finish")
+            && results[0].contains("max_turns 30"),
+        "{}",
+        results[0]
+    );
+    assert!(
+        results[1].contains("2 subagents in a row") && results[1].contains("Change the approach"),
+        "{}",
+        results[1]
+    );
+    // The stalled worker's last request is the ask for its report, with no more tool calls after it.
+    let last_user = |r: &Value| {
+        r["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(last_user(&seen[4]).contains("kept repeating the same calls"));
+    // The reviewer's write was refused and a.txt is as it was.
+    let review = tool_results(&seen[12]);
+    assert!(
+        review[0].contains("you are reviewing, not fixing"),
+        "{review:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.txt")).unwrap(),
+        "same\n"
+    );
+    assert!(results[2].contains("FAIL") && !results[2].contains("in a row"));
 }
