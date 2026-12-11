@@ -1,0 +1,17 @@
+# Claude Code, headless (`claude -p`). The brief goes in on stdin; the JSON result carries the report and cost.
+# Edits are accepted. To let it run commands too, copy this file to ~/.kairos-code/harnesses/ and add, e.g.,
+# "--allowedTools", "Bash(cargo test:*)" to the command.
+command = ["claude", "-p", "--output-format", "json", "--permission-mode", "acceptEdits"]
+output = "json"
+# When kc itself runs inside Claude Code, these are set for its children and would make `claude` skip its own
+# login (it then reports "Not logged in").
+env_remove = ["CLAUDECODE", "CLAUDE_*", "ANTHROPIC_BASE_URL"]
+# To point it at another config folder, set it here instead: [env] CLAUDE_CONFIG_DIR = "..."
+
+[json]
+result = "result"
+error = "is_error"
+cost = "total_cost_usd"
+input_tokens = "usage.input_tokens"
+output_tokens = "usage.output_tokens"
+turns = "num_turns"

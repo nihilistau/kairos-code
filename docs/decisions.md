@@ -655,3 +655,17 @@ TUI or `kc run`) are followed by re-reading their JSONL files, with "written in 
 cost of a second or two of delay for the file-backed ones. Talking to a running task reuses the agent's
 steering queue (`POST /tasks/{id}/tell`); resuming a finished session from the GUI is not there yet, because
 `kc serve` tasks don't take a session to continue.
+
+## 2026-12-10 — Other harnesses are command lines in TOML, one process per brief
+
+M10 lets a team's worker be Claude Code, Codex, opencode or pi. Each is described by a small TOML file (the
+command, where the brief goes, how to read the result) rather than code per harness, because their flags
+change faster than kc releases and a user can fix or add one without a rebuild; the built-in files are
+starting points. A brief runs as one headless process in the project folder, and its final output is the
+report. Long-lived protocols (Claude's stream-json input, pi's RPC mode) would let the orchestrator answer
+questions mid-run, but they differ per harness, and one-shot runs already cover "do this piece and report".
+So an external worker can't ask: its brief says to decide for itself, and `tell` / `reply` refuse with a
+note. Choosing `--worker harness:NAME` is the user's grant: the harness then works under its own
+permissions (the Claude Code file accepts edits only; widening it is an edit to the file), not kc's rules,
+which can't see inside it. The brief goes in on stdin or in a file by default, not as an argument, because
+npm's `.cmd` shims on Windows run through `cmd.exe`, where a brief's quotes and newlines are not safe.

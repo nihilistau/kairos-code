@@ -34,6 +34,8 @@ core milestones. Some may move into the plan earlier. Add to this file freely.
 - Notes: a scratchpad / notebook the agents and the user both write to.
 
 ## Driving other agents
+- First cut in M10 (`milestones/M10-other-harnesses.md`): one-shot runs of Claude Code, Codex, opencode and pi
+  as team workers. Next: their streaming protocols, so an external worker can ask the orchestrator questions.
 - Use Claude Code, pi, opencode, Grok Code and similar as workers: an adapter that runs them headless, passes
   a brief and reads back the result, so the orchestrator can pick the best harness for a job, not just the
   best model.

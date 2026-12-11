@@ -73,6 +73,7 @@ A Cargo workspace. Suggested crates — rename or merge as the work shows:
 | M7 | Blender + Godot | Agent builds a small Blender scene and a small Godot scene from a prompt, verified by render / headless run |
 | M8 | Polish | Packaging, docs, eval dashboard, the harness used to work on itself |
 | M9 | Skills, memory, notes | Skills load when relevant; a fact saved in one session is used in the next; a notebook shared with the user |
+| M10 | Other harnesses as workers | A team hands work to Claude Code, Codex, opencode or pi as well as to kc agents |
 
 ### Engine track (parallel)
 

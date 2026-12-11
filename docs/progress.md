@@ -848,3 +848,91 @@
   `ui/demo/demo.py`, which now also stands in for Kairos (profile, room, portrait, chat) and writes a stand-in
   `nvidia-smi`. The GIF steps the room's clock one frame per screenshot, so the camera is smooth under
   software rendering. The top bar no longer wraps in a narrow window.
+
+
+## 2026-12-10 — M10 other harnesses as workers (in progress)
+
+- M9 merged (PR 27). Its live check on the engine waits for the GPU (the T3 team run).
+- M10 (`milestones/M10-other-harnesses.md`): `kc_config::harness` (TOML files: command with `{brief}` /
+  `{brief_file}` or stdin, text or JSON output with dotted field paths; built in `claude-code`, `codex`,
+  `opencode`, `pi`; `.kc/harnesses/` and `~/.kairos-code/harnesses/` first) and `kc_core::harness` (one process
+  per brief in the project folder, process-tree kill on cancel or the wall limit, `.cmd` shims through `cmd`
+  on Windows). `--worker harness:<name>` / `--reviewer harness:<name>`; a bare name that is no profile but a
+  harness works too. External workers can't ask questions; `tell` and `reply` say so. Cost counts toward
+  `--max-spend`. `kc harnesses` lists them and whether each is installed.
+- The `pi` and `codex` files follow their docs (pi 1.9 `--print`, piped stdin prepended; `codex exec -`); the
+  `opencode` one is unverified (its docs host isn't reachable from the build machine).
+- Checked: 3 tests in `kc_config::harness`, 3 in `kc_core::harness` (JSON fields, failures with stderr, a
+  stand-in process with stdin and file briefs, a missing program, cancelling a `sleep 30`), and a team test
+  with a stand-in harness worker (`delegate` in the background, `tell` refused, `wait` gets the report, cost
+  in the spend); fmt, clippy, the whole suite.
+- Next: the live check, a local orchestrator with `--worker harness:claude-code` on a small task on Beast.
+
+## 2026-12-11 — T3's third run killed again; parking that turns off now says so
+
+- The rerun of T3's third team run (12-11 03:47) was killed at 13:10, 9 h 23 m in, when the Claude desktop
+  app updated itself (System log: its service stopped, package installed 13:12): every process started from a
+  Claude Code session died with it, detached or not. The 12-10 09:23 run's silent death was most likely the
+  same. Scored as it stood: 69/75 hidden, 61/74 edge, 264 requests, 4 workers; not in `results.csv`.
+- It was slow because the launch skipped creating `D:/Files/kc-slots`: the engine's first slot save failed,
+  parking turned itself off without a word, and with two workers delegated at once every handover
+  re-prefilled (253 of 264 requests at 0% cache, late turns 2–4 minutes each). The orchestrator made no edits
+  outside `.kc/` (one write to `PLAN.md` refused), so T3's rule held.
+- Fix: when a slot save fails and parking turns off, the agent that next takes the slot gets a warning with
+  the server's error (shown and logged once). Test: `parking_turns_off_when_the_server_cannot_save`.
+- Next: rerun T3's third run with the slot folder in place and the app's auto-update held off.
+
+## 2026-12-11 — M9 live check on the engine (done when: met)
+
+- On Beast, branch build, `qwen4-35b-engine` at 128k q8, scratch project with a package `mathx` and one wrong
+  test, headless `kc run --mode accept-edits --allow "Shell(python:*)" --no-session`:
+  1. Told "tests must be run with `python -m pytest -p no:cacheprovider -q`; remember it": wrote
+     `.kc/memory/testing.md` and a `MEMORY.md` line pointing to it (3 requests, 21 s).
+  2. Fresh session, "Run the tests and fix any failure.": its first command was the remembered one,
+     unprompted; fixed the test, 2 passed (7 requests, 41 s, 83% cache).
+  3. With a `changelog` skill in `.kc/skills/`, "Add a function `double(x)` with a test": added both, ran the
+     tests, then loaded the skill on its own and added a line to `CHANGELOG.md` (12 requests, 97 s). The line
+     was dated 2025-07-14: the model doesn't know the date. The skill tool's result now gives today's date.
+- Fixed prefix: 800 tokens with `--no-knowledge`, 1098 with knowledge in an empty project, 1149 with memory,
+  1251 with the skill.
+- M10 on Beast: `kc harnesses` found `claude.EXE`, `codex.EXE` and `pi`; opencode isn't installed. `pi` resolved
+  to the extensionless script beside `pi.cmd`, which Windows can't start: lookup now tries `PATHEXT` first.
+  The Claude Code worker run waits for its login on Beast.
+
+## 2026-12-11 — T3 done: three team runs with the orchestrator kept to `.kc/`
+
+- Third run (12-11 15:04, slot folder in place): **74/75** (edge cases 69/74), ended `Done`. The one failure is
+  `test_name_errors` (an IndexError). The orchestrator made no edits outside `.kc/`; a write to `PLAN.md` and an
+  edit to `sheet/evaluator.py` were refused, and it kept its plan in `.kc/`.
+
+  | Run | Score | Edge | Wall | Requests | Generated | Orchestrator's own code edits |
+  |---|---|---|---|---|---|---|
+  | engine team, no T1 (12-09 16:44) | 70/75 | 64/74 | 15854 s | 563 | 215k | 0 |
+  | T1 (12-09 21:37) | 74/75 | 70/74 | 5445 s | 222 | 87k | 23 |
+  | T1+T2 (12-09 23:13) | 21/75 | 26/74 | 7758 s | 142 | 125k | 27 |
+  | T3 (12-10 03:16) | 75/75 | 73/74 | 6271 s | 230 | 99k | 0 |
+  | T3 (12-10 05:01) | 75/75 | 68/74 | 15652 s | 499 | 233k | 0 |
+  | T3 (12-11 15:04) | 74/75 | 69/74 | 34210 s | 679 | 531k | 0 |
+
+- The score is steady now (75, 75, 74 against 70, 74, 21): T3's done-when is met. The cost is not: wall time
+  ranges from 1.7 to 9.5 hours. In the long run ten subagents were used and six of them (w2–w7) ran to their
+  80-turn cap one after another; 97% of prompt tokens were cached (prefill 4539 s) and parking worked (10
+  saves, 10 restores, about 0.4 s each), so the time is decode: 28592 s for 531k tokens.
+- Next for the team track: workers that run to the cap. The orchestrator sends a failing piece to a fresh
+  80-turn worker each time; a smaller default budget for fix-up briefs, or a handover that the next worker
+  starts from, would cut the long runs.
+
+## 2026-12-12 — M10 live check: a Claude Code worker (done when: met)
+
+- On Beast, `kc run -P qwen4-35b-engine --worker harness:claude-code --max-spend 2 --mode accept-edits
+  --allow "Shell(python:*)"` in a scratch project with one failing test, started from inside a Claude Code
+  session (its `CLAUDE_*` variables set): the local orchestrator (12 requests) planned, delegated once and ran
+  the tests itself; the Claude Code worker fixed `shapes.py` and reported in 19.6 s, 6 turns, $0.33 of the $2
+  cap. 2 tests passed. 98 s in all. The brief and report are in the team's `mail.jsonl`.
+- Before `env_remove`, the same setup failed with "Not logged in": `claude` took the parent session's
+  variables over its own login.
+- Not exercised: the `.cmd` path (Claude Code on Beast is a native `claude.exe`), and the `pi`, `codex` and
+  `opencode` files against the real programs.
+- Next: the team track's long runs (workers that run to their turn cap); the remaining `docs/IDEAS.md` items
+  (planner, phone control).
+

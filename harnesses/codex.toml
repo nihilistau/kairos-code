@@ -1,0 +1,4 @@
+# Codex CLI, non-interactive (`codex exec`); `-` reads the prompt from stdin. `--full-auto` lets it edit and
+# run commands in its sandbox.
+command = ["codex", "exec", "--full-auto", "-"]
+output = "text"

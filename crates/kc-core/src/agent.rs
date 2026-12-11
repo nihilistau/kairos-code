@@ -283,6 +283,8 @@ pub struct Agent {
     /// Names this agent to the slot manager and in logs.
     pub id: String,
     slots: Option<Arc<SlotManager>>,
+    /// A warning from the slot manager (parking turned off), for the next turn to report.
+    slot_notice: Option<String>,
     async_tools: Vec<Arc<dyn AsyncTool>>,
     extra_tools: Vec<Arc<dyn Tool>>,
     spend: Option<Arc<Spend>>,
@@ -426,6 +428,7 @@ impl Agent {
             steer: Arc::default(),
             id: "main".into(),
             slots: None,
+            slot_notice: None,
             async_tools: Vec::new(),
             extra_tools: Vec::new(),
             spend: None,
@@ -517,9 +520,12 @@ impl Agent {
     /// so the cache check is skipped for it.
     async fn take_slot(&mut self) -> Option<crate::slots::SlotGuard> {
         let s = self.slots.clone()?;
-        let g = s.acquire(&self.id, &self.backend).await;
+        let mut g = s.acquire(&self.id, &self.backend).await;
         if g.cold {
             self.last_prompt = 0;
+        }
+        if let Some(n) = g.notice.take() {
+            self.slot_notice = Some(n);
         }
         Some(g)
     }
@@ -760,6 +766,10 @@ impl Agent {
                 .max_tokens
                 .map(|m| m.min(u32::try_from(room).unwrap_or(u32::MAX)));
             let slot = self.take_slot().await;
+            if let Some(n) = self.slot_notice.take() {
+                self.log.write("warning", json!({"text": n}));
+                on(Event::Warning(n));
+            }
             let mut fwd = |e: StreamEvent| on(Event::Model(e));
             let c = self.backend.chat(&req, &mut fwd, cancel).await?;
             drop(slot);
