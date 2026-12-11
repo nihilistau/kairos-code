@@ -1068,3 +1068,11 @@ build c6e9fb6. These rows are the ledger task, not the spreadsheet; the arm colu
 - The task is too easy to tune a skill for score: the local model passes all 84 on the single arm, as it
   passes 74-75 of 75 on the spreadsheet. A skill could only show up in turns and time, where single runs
   differ by tens of percent anyway. `kc skill tune` (the second half) is on hold for that reason.
+
+## 2026-12-12 — M13, second half: `kc tune`
+
+- `kc tune` (`crates/kc-cli/src/tune.rs`): baseline runs, then per round one edit from the editor, runs of
+  both tasks, keep or reject; writes `skill-N.md`, `tune.jsonl` and `SKILL.tuned.md` under `--out`.
+- Checked: 5 unit tests (parsing an edit out of an answer, applying edits and refusing ones that touch the
+  name or hit several lines, the keep rule, reading a results row and a log digest, the editor prompt).
+  fmt, clippy, tests pass. The loop itself has not run against a model.

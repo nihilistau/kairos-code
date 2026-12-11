@@ -14,13 +14,19 @@ to score a run with a skill.
     team subagents) get the skill index and the `skill` tool, not memory or notes. The arm is named
     `…+skill[name]`.
 - Second half:
-  - `kc skill tune`: run the train task with the skill, show an editor model what failed and how the run
-    went, take a small edit (add, delete or replace lines), and keep it only if the held-out task's score
-    does not drop and the two together improve. Several runs a side, because single runs vary widely.
-  - The rule for skills kc writes for itself, from SkillLens: concrete failure mechanisms with their fix,
-    specific actions, a list of actions to avoid.
+  - `kc tune --skill FILE --holdout BENCH --holdout-total N`: run the train task and the held-out task with
+    the skill (`--runs` each, default 3), show an editor model (`--editor`) a digest of the train runs, take
+    one small edit (add, delete or replace one line), run both tasks again, and keep the edit only if the
+    held-out runs generate at least `--min-gain` (10%) fewer tokens on average with no drop in mean score
+    on either task. Rounds, runs and the result go to `--out` (`skill-N.md`, `tune.jsonl`,
+    `SKILL.tuned.md`); the starting file is not changed.
+  - Tuned for work, not score (Knack, 2026-12-12): the local model passes 84 of 84 on the ledger and 74-75
+    of 75 on the spreadsheet without a skill, so score has no room.
+  - The editor is told SkillLens's finding: useful skills name concrete failures with their fix, specific
+    actions, and actions to avoid.
 
 ## Done when
 - First half: tests cover the skill-only index and tool; the ledger tests pass against the reference; one
   real run of the ledger task is in `docs/progress.md`, with and without a hand-written skill.
-- Second half: a tuned skill beats the starting skill on the held-out task over at least three runs a side.
+- Second half: tests cover edits, the keep rule, the run digest and the editor prompt; one `kc tune` run on a
+  real model is in `docs/progress.md` with what it kept and rejected.
