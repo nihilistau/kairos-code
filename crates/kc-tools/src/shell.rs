@@ -23,7 +23,7 @@ impl ShellKind {
         }
     }
 
-    fn command(self, line: &str) -> Command {
+    pub(crate) fn command(self, line: &str) -> Command {
         match self {
             Self::PowerShell => {
                 let exe = if which("pwsh") { "pwsh" } else { "powershell" };
@@ -149,6 +149,35 @@ pub fn run_captured(mut cmd: Command, timeout: Duration) -> Result<Captured, Str
     })
 }
 
+/// Where the whole of a cut output goes, relative to the project root.
+pub const OUT_DIR: &str = ".kc/out";
+
+/// Long output cut to its head and tail, with the whole of it saved under `.kc/out/` and named in the cut,
+/// so the model searches the file instead of running the command again. The file is named by its content:
+/// the same output gives the same text, which the agent's repeat check relies on.
+fn clip_saved(out: &str, root: &std::path::Path) -> String {
+    if out.len() <= MAX_OUTPUT {
+        return out.to_owned();
+    }
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    out.hash(&mut h);
+    let rel = format!("{OUT_DIR}/{:016x}.txt", h.finish());
+    let path = root.join(&rel);
+    let saved = path.is_file()
+        || (std::fs::create_dir_all(root.join(OUT_DIR)).is_ok()
+            && std::fs::write(&path, out).is_ok());
+    let clipped = crate::clip(out, MAX_OUTPUT);
+    if !saved {
+        return clipped;
+    }
+    clipped.replacen(
+        " characters cut] ...",
+        &format!(" characters cut; the whole output is in {rel}: grep or read that, don't run the command again] ..."),
+        1,
+    )
+}
+
 pub struct Shell;
 
 impl Tool for Shell {
@@ -156,12 +185,13 @@ impl Tool for Shell {
         "shell"
     }
     fn description(&self) -> &str {
-        "Run a command in the project folder (PowerShell on Windows, bash elsewhere; set shell to choose). Output is stdout+stderr; long runs are killed at the timeout."
+        "Run a command in the project folder (PowerShell on Windows, bash elsewhere; set shell to choose). Output is stdout+stderr; long output is cut and the whole of it saved to a file you can grep. Runs are killed at the timeout: for anything that may take minutes (a build, a long test run, a server) pass background: true and check it with job."
     }
     fn schema(&self) -> Value {
         json!({"type": "object", "properties": {
             "command": {"type": "string"},
             "timeout_s": {"type": "integer", "description": "default 120, max 1800"},
+            "background": {"type": "boolean", "description": "start it and return at once; output goes to a log"},
             "shell": {"type": "string", "enum": ["powershell", "bash"]}
         }, "required": ["command"]})
     }
@@ -175,6 +205,9 @@ impl Tool for Shell {
             Some("powershell") => ShellKind::PowerShell,
             _ => ctx.shell,
         };
+        if args.get("background").and_then(Value::as_bool) == Some(true) {
+            return ctx.jobs.start(&ctx.root, kind, line);
+        }
         let timeout = arg_u64(args, "timeout_s").map_or(ctx.default_timeout, |s| {
             Duration::from_secs(s.clamp(1, 1800))
         });
@@ -183,9 +216,12 @@ impl Tool for Shell {
         let done =
             run_captured(cmd, timeout).map_err(|e| format!("could not start {kind:?}: {e}"))?;
         let (out, status, secs) = (done.output, done.status, done.secs);
-        let out = crate::clip(out.trim_end(), MAX_OUTPUT);
+        let out = clip_saved(out.trim_end(), &ctx.root);
         Ok(match status {
-            None => format!("{out}\n[killed after {}s timeout]", timeout.as_secs()),
+            None => format!(
+                "{out}\n[killed after {}s timeout; if it needs longer, run it with background: true and check it with job]",
+                timeout.as_secs()
+            ),
             Some(s) if s.success() => {
                 if out.is_empty() {
                     format!("[exit 0, {secs:.1}s, no output]")
@@ -251,6 +287,37 @@ mod tests {
 
     fn ctx() -> Ctx {
         Ctx::new(std::env::temp_dir())
+    }
+
+    #[test]
+    fn long_output_is_cut_and_saved_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::new(dir.path());
+        let cmd = if cfg!(windows) {
+            "1..9000 | ForEach-Object { \"line $_\" }"
+        } else {
+            "seq 1 9000 | sed 's/^/line /'"
+        };
+        let r = Shell.run(&json!({"command": cmd}), &ctx).unwrap();
+        assert!(
+            r.len() < MAX_OUTPUT + 400 && r.contains("line 9000"),
+            "{}",
+            r.len()
+        );
+        let rel = r
+            .split("the whole output is in ")
+            .nth(1)
+            .and_then(|t| t.split(':').next())
+            .expect("the cut names a file");
+        let whole = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+        assert!(whole.contains("line 4500\n") && !r.contains("line 4500\n"));
+        // The same output again names the same file, so a repeated call still reads as a repeat.
+        let again = Shell.run(&json!({"command": cmd}), &ctx).unwrap();
+        assert!(again.contains(rel));
+        assert_eq!(
+            std::fs::read_dir(dir.path().join(OUT_DIR)).unwrap().count(),
+            1
+        );
     }
 
     #[test]

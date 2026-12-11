@@ -12,6 +12,10 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 - **Planner (M11).** `kc plan "goal"` writes `.kc/plan/PLAN.md` and a file per milestone (scope, done-when
   commands), knowing which profiles and harnesses can do the work. `--planner <profile>` on `kc run` and
   `kc eval` plans first, on a stronger model if you like, and the agent doing the work follows the plan.
+- **Long jobs and whole output (M12).** `shell` with `background: true` starts a command with its output in
+  `.kc/jobs/job-N.log` and returns at once; the new `job` tool shows the log's end and the exit code, waits or
+  stops it. Shell output over 30,000 characters is still cut, and the whole of it is saved under `.kc/out/`
+  and named in the cut. `--meter` ends each turn with the turn count, context use and time so far.
 - **Teams stop workers that go in circles (T4).** A subagent with 8 points of repeated work is stopped and
   reports (`--stall-after`); the orchestrator is told how to hand the piece on and, after two unfinished
   subagents in a row, to change the approach. Reviewers get 30 turns (`--reviewer-turns`) and write only under

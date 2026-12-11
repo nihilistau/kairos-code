@@ -61,6 +61,8 @@ pub struct TeamConfig {
     /// Subagents' events, tagged with their id, for printing.
     pub events: Option<mpsc::UnboundedSender<(String, Event)>>,
     pub compact_at: f32,
+    /// Subagents get the per-turn meter line (`Config::meter`).
+    pub meter: bool,
     /// Tools beyond the built-ins (MCP servers') that subagents get too.
     pub tools: Vec<Arc<dyn kc_tools::Tool>>,
 }
@@ -230,6 +232,7 @@ impl Team {
         cfg.max_turns = max_turns;
         cfg.max_total_tokens = spec.max_total_tokens;
         cfg.compact_at = self.cfg.compact_at;
+        cfg.meter = self.cfg.meter;
         cfg.instructions = self.cfg.instructions.clone();
         cfg.knowledge = self.cfg.knowledge.clone();
         cfg.role_note = Some(subagent_note(&role, max_turns));

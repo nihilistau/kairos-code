@@ -112,6 +112,7 @@ pub fn build_agent(
     cfg.max_total_tokens = max_total_tokens;
     cfg.max_tokens = model.max_tokens.or(p.sampler.max_tokens);
     cfg.compact_at = model.compact_at.unwrap_or(DEFAULT_COMPACT_AT);
+    cfg.meter = model.meter;
     cfg.instructions = kc_core::instructions::find(root);
     cfg.role_note = role_note;
     let know = knowledge.then(|| {

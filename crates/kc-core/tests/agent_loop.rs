@@ -532,6 +532,46 @@ async fn a_repeated_call_with_the_same_result_is_pointed_out() {
 }
 
 #[tokio::test]
+async fn the_meter_ends_each_turn_and_leaves_the_prefix_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "two\n").unwrap();
+    let read = |p: &str| tool_call("read", json!({"path": p}), 900, 0);
+    let (url, seen) = serve(vec![
+        read("a.txt"),
+        read("b.txt"),
+        answer("Done.", 950, 900),
+    ])
+    .await;
+    let mut a = agent(url, dir.path(), Mode::Default, &[], RunLog::none());
+    a.cfg_meter(true);
+    a.run("Go.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    let msgs = |i: usize| seen[i]["messages"].as_array().unwrap().clone();
+    let last = |i: usize| {
+        msgs(i).last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(
+        last(1).contains("\n[turn 1 of 10 | context "),
+        "{}",
+        last(1)
+    );
+    assert!(
+        last(2).contains("\n[turn 2 of 10 | context "),
+        "{}",
+        last(2)
+    );
+    // Earlier messages are sent again unchanged: the line is only ever appended.
+    let (two, three) = (msgs(1), msgs(2));
+    assert_eq!(two[..], three[..two.len()]);
+}
+
+#[tokio::test]
 async fn a_command_that_timed_out_twice_is_not_run_a_third_time() {
     let dir = tempfile::tempdir().unwrap();
     let (cmd, rule) = if cfg!(windows) {

@@ -49,6 +49,7 @@ fn rule_names(tool: &str) -> Vec<String> {
         "shell" => &["Shell"],
         "fetch" => &["Fetch"],
         "todo" => &["Todo"],
+        "job" => &["Job"],
         "skill" => &["Skill"],
         "memory" => &["Memory"],
         "notes" => &["Notes"],

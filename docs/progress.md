@@ -1015,3 +1015,29 @@ planner), $0.63 in all. Two had `--planner openrouter-glm-5.3`.
 - In both no-planner runs the first worker died on its first request with OpenRouter's "error decoding
   response body"; the orchestrator delegated again.
 - Not measured: wall time on the engine, where the local runs took 1.7 to 9.5 hours.
+
+## 2026-12-12 — M12: long jobs, whole output, a meter (in progress)
+
+- `shell` `background: true` and the `job` tool (`kc-tools/src/jobs.rs`), cut output saved under `.kc/out/`,
+  `--meter` (`Config::meter`, passed on to subagents). Rule name `Job`.
+- Checked: unit tests for jobs (start, wait, stop, list, killed with the agent), the saved output, the meter
+  line; a loop test that the meter leaves earlier messages unchanged. fmt, clippy, tests pass.
+- Next: team evals with and without `--meter`; a live check that a model uses `background` for a long command.
+
+## 2026-12-12 — M12 live check on OpenRouter (qwen4-35b-a3b)
+
+Six small headless runs in a scratch project, build 9d25ffa, $0.0049 in all.
+
+- Long command: asked to write a script that prints for 3 minutes, run it and write a README meanwhile. The
+  model started it with `shell background: true`, wrote the README while it ran, called `job` three times and
+  reported the last line correctly. 7 requests, 186 s (the job ran 180 s), no timeout.
+- `job` with `wait_s: 5` on a running job returned "running, 6s so far"; `stop: true` returned "stopped after
+  7.1s". A job left running when kc exited was gone afterwards (no process, log stops after one line).
+- Whole output: a 20,000-line output was cut; the model's next call was a grep of the named `.kc/out` file,
+  which gave the right line, and it did not run the command again. Two earlier prompts never produced big
+  output: the model filtered at the source.
+- The meter could not be seen in the logs: the line was added after the tool's log entry was written. A
+  `meter` log event now records it. Whether it changes behaviour is for the team evals.
+- Merged on the live check alone (Knack, 2026-12-12). The team evals with and without `--meter` were prepared
+  on Beast but not run, so the second half of M12's done-when is open: the meter stays off by default and its
+  effect is unmeasured, as is the follow note's "one milestone per agent" change from M11.
