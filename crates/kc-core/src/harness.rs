@@ -81,6 +81,11 @@ async fn run_inner(
     } else {
         tokio::process::Command::new(&program)
     };
+    for (k, _) in std::env::vars_os() {
+        if h.removes(&k.to_string_lossy()) {
+            cmd.env_remove(&k);
+        }
+    }
     cmd.args(&args[1..])
         .current_dir(root)
         .envs(&h.env)
@@ -308,6 +313,16 @@ mod tests {
             0,
             "brief file removed"
         );
+
+        // cargo sets CARGO_PKG_NAME for the test; env_remove keeps it from the harness.
+        let env = Harness::from_toml(
+            "env",
+            r#"command = ["sh", "-c", "echo \"[$CARGO_PKG_NAME][$CARGO_MANIFEST_DIR]\""]
+env_remove = ["CARGO_PKG_*"]"#,
+        )
+        .unwrap();
+        let e = run(&env, &root, "", &d.path().join("s"), &cancel).await;
+        assert!(e.text.starts_with("[][/"), "{}", e.text);
 
         let missing = Harness::from_toml("m", r#"command = ["no-such-harness-kc"]"#).unwrap();
         let e = run(&missing, &root, "x", &d.path().join("s"), &cancel).await;

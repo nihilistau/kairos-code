@@ -34,6 +34,11 @@ pub struct Harness {
     /// Extra environment variables for the process.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Variables not passed on to the process; a trailing `*` matches a prefix. For a harness that kc may
+    /// itself be run from (Claude Code sets `CLAUDECODE`, `CLAUDE_CODE_*` and more for its children, and a
+    /// `claude` that inherits them skips its own login).
+    #[serde(default)]
+    pub env_remove: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -84,6 +89,14 @@ impl Harness {
         } else {
             PromptVia::Stdin
         }
+    }
+
+    /// Whether `env_remove` drops the variable `name`.
+    pub fn removes(&self, name: &str) -> bool {
+        self.env_remove.iter().any(|p| match p.strip_suffix('*') {
+            Some(prefix) => name.starts_with(prefix),
+            None => name == p,
+        })
     }
 
     /// The command line with the placeholders filled in.
@@ -222,6 +235,12 @@ mod tests {
         assert_eq!(c.prompt_via(), PromptVia::Stdin);
         assert_eq!(get("opencode").prompt_via(), PromptVia::File);
         assert_eq!(get("pi").output, Output::Text);
+        assert!(c.removes("CLAUDECODE") && c.removes("CLAUDE_CODE_ENTRYPOINT"));
+        assert!(
+            c.removes("ANTHROPIC_BASE_URL")
+                && !c.removes("ANTHROPIC_API_KEY")
+                && !c.removes("PATH")
+        );
         assert!(named("nope", None).is_none());
     }
 

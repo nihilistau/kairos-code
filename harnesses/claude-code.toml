@@ -3,6 +3,10 @@
 # "--allowedTools", "Bash(cargo test:*)" to the command.
 command = ["claude", "-p", "--output-format", "json", "--permission-mode", "acceptEdits"]
 output = "json"
+# When kc itself runs inside Claude Code, these are set for its children and would make `claude` skip its own
+# login (it then reports "Not logged in").
+env_remove = ["CLAUDECODE", "CLAUDE_*", "ANTHROPIC_BASE_URL"]
+# To point it at another config folder, set it here instead: [env] CLAUDE_CONFIG_DIR = "..."
 
 [json]
 result = "result"
