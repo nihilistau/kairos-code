@@ -43,6 +43,14 @@ export const api = {
     .catch((e) => ({ online: false, error: e.message, tasks: [] })),
   deskStartTask: (prompt, cwd) => post('/tasks', cwd ? { prompt, cwd } : { prompt }),
   deskAnswer: (task, question_id, answer) => post(`/tasks/${task}/answer`, { question_id, answer }),
+  deskTell: (task, text) => post(`/tasks/${task}/tell`, { text }),
+  deskCancel: (task) => post(`/tasks/${task}/cancel`, {}),
+  deskTask: (task) => json(`/tasks/${task}`),
+  // Waits up to `wait` seconds for events after `since`.
+  deskEvents: (task, since, wait, signal) => json(`/tasks/${task}/events?since=${since}&wait=${wait}&limit=500`, { signal }),
+  deskSessions: () => json('/v1/desk/sessions'),
+  deskTranscript: (project, id) => json(`/v1/desk/sessions/${encodeURIComponent(project)}/${encodeURIComponent(id)}?limit=600`),
+  deskAgent: (team, agent) => json(`/v1/desk/teams/${encodeURIComponent(team)}/agents/${encodeURIComponent(agent)}?limit=400`),
 
   // Shannon's chat: SSE from the Kairos gateway.
   async chat(world, user, text, onEvent, signal) {

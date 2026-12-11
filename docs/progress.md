@@ -824,3 +824,22 @@
   mode, a project write refused); fmt, clippy, the whole suite.
 - Next: the live check on the engine (remember a fact, use it in a fresh session, follow a skill).
 
+
+## 2026-12-11 — The room becomes a working app
+
+- Knack: the desktop app was only status; the agents and mail were a static screen. It should be live,
+  clickable, show messages passing and the code window's ongoing work, and have a standard layout beside 3D.
+- Server (`kc-server`): `/v1/desk/sessions` (projects and their sessions), `/v1/desk/sessions/{project}/{id}`
+  (a session as conversation items), `/v1/desk/teams/{team}/agents/{agent}` (an agent's run log as the same
+  items), `active` on teams and agents (files written in the last 20 s), `POST /tasks/{id}/tell`.
+- UI: a shared store and panel registry; `Room.jsx` (3D) and `Workspace.jsx` (standard layout: sidebar,
+  columns, drag to move, dividers to resize, fold, fill, close, add, several code windows); a live thread view
+  (tool calls pair with their results, runs of calls fold, questions answered in place, "n new" when scrolled
+  up); the agent graph with pulses; Sessions and Activity panels; top bar pills, notifications with pop-ups,
+  settings. `ui/demo/demo.py` is a stand-in model and a team that keeps talking, for working on the room.
+- Checked: `cargo test` (new tests for sessions, transcripts, agent logs, tell), clippy, `node --test
+  ui/src/layout.test.js` (layout moves and resizes, event folding). Driven in headless Chrome 158 against
+  `kc serve` and the demo: both views render (the room in HTML-in-Canvas mode), a permission prompt answered
+  from the thread let the task finish, a follow-up started a task, a session opened in a second code window,
+  a panel dragged to another column, a column resized, view switched with V and back with the layout kept.
+- Not yet: resuming a finished session from the GUI; streaming a reply token by token (text arrives per turn).

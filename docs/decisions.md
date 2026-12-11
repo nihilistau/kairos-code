@@ -640,3 +640,18 @@ mode and don't prompt; a `deny` rule on `Memory`, `Notes` or `Skill` turns one o
 add about 300 tokens to the prefix (792 to 1090 in an empty project), paid once per session. `kc eval` leaves
 all of it out so a score doesn't depend on one machine's home folder. `KC_SKILLS_DIRS` and `KC_MEMORY_DIR`
 are the hooks for Kairos to share its skills and memory without kc depending on Kairos (principle 6).
+
+## 2026-12-11 — One set of panels, two views, and the server's files as the live feed
+
+The room was a showcase: its walls polled summaries. To make it the app, every panel became a view-agnostic
+body (`ui/src/panels.jsx`, listed in `registry.jsx`) that sizes itself in em and reads one shared store, so the
+3D room and the standard layout are two ways of arranging the same things and a panel never has to be built
+twice. The standard layout is plain data (`layout.js`: columns of weighted panels) so it can be saved, cleaned
+when loaded and tested without a browser; no docking library, because columns with dividers cover what was
+asked for in about 150 lines. Liveness comes from what already exists rather than a new event bus: a `kc serve`
+task is followed with its long-poll `/events`, and sessions and team agents (which run in other processes, the
+TUI or `kc run`) are followed by re-reading their JSONL files, with "written in the last 20 s" standing for
+"running now". That makes the GUI show any Kairos Code run on the machine, not only the ones it started, at the
+cost of a second or two of delay for the file-backed ones. Talking to a running task reuses the agent's
+steering queue (`POST /tasks/{id}/tell`); resuming a finished session from the GUI is not there yet, because
+`kc serve` tasks don't take a session to continue.

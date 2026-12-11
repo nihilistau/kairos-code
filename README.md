@@ -128,11 +128,22 @@ The modes are `default`, `accept-edits`, `plan` (read-only) and `bypass`, which 
 
 ### The Kairos room
 
-The first prototype of the desktop app that holds Kairos and Kairos Code together (`docs/IDEAS.md`). It's a 3D
-room with live panels on the walls: Shannon's portrait and her chat, then plans, Kairos Code tasks, agents and
-their mailboxes, and the GPU. Press 1 to 6 or click a panel to walk up to it, Esc to step back, and T to tour
-the walls. Press A (or Arrange) to move panels around: click a panel, then another panel to swap them or an
-empty spot to move it there, or pick spots from the list. The layout is saved in the browser.
+The desktop app that holds Kairos and Kairos Code together (`docs/IDEAS.md`). It has two views of the same
+panels, and the switch at the top left (or V) moves between them:
+
+- **Room**: a 3D room with the panels on the walls. Press 1 to 8 or click a panel to walk up to it, Esc to
+  step back, T to tour the walls, and A (or Arrange) to move panels between spots or take them off the walls.
+- **Layout**: a standard window. A sidebar lists tasks, projects with their sessions, and teams; panels sit in
+  columns. Drag a panel by its header to move it, drag the dividers to resize, fold or close a panel from its
+  header, fill the window with one, and add more from ＋ Panel (several code windows can be open side by side).
+
+The panels are live. **Kairos Code** shows one thread as it happens: what was asked, what the agent says, each
+tool call with its result (click to open it), and permission prompts and questions to answer in place; the box
+at the bottom starts a task or says more to a running one. **Agents** draws a team with who is working, sends
+a pulse along the line when a message passes, and lists the mail (click a message to open it, an agent to see
+its own work). **Sessions** opens any task, session on disk or team. **Activity** lists what is running and
+what happened. The bar at the top shows what is running and waiting, notifications, and settings. Layouts and
+settings are saved in the browser.
 
 ![The Kairos room: the camera moving from panel to panel](docs/img/kairos-room.gif)
 
@@ -151,7 +162,8 @@ In Chrome or Edge 158+ the panels are real HTML drawn onto the walls (HTML-in-Ca
 them in 3D. Other browsers get the same room with the panels placed by CSS 3D (`?css` forces this). The
 Shannon panels come from the Kairos gateway through `--kairos` (default `http://127.0.0.1:8830`); without it
 they say so and the rest still works. `npm run dev` in `ui/` serves a hot-reloading copy on port 5190 against
-a running `kc serve`.
+a running `kc serve`, and `python3 ui/demo/demo.py` gives it a stand-in model and a team that keeps talking, to
+work on the room without a GPU.
 
 ## Run the benchmark yourself
 

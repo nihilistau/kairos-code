@@ -5,7 +5,7 @@ import '@fontsource-variable/source-serif-4'
 import '@fontsource-variable/jetbrains-mono'
 import './desk.css'
 import { takeToken } from './api.js'
-import Desk from './Desk.jsx'
+import App from './App.jsx'
 
 takeToken()
-createRoot(document.getElementById('root')).render(<Desk />)
+createRoot(document.getElementById('root')).render(<App />)

@@ -94,6 +94,8 @@ pub struct Task {
     next_question: AtomicU64,
     cancel: CancellationToken,
     log: Option<PathBuf>,
+    /// Messages for the running agent; it reads them before its next request.
+    steer: Arc<Mutex<Vec<String>>>,
 }
 
 impl Task {
@@ -249,6 +251,20 @@ impl Task {
         }
     }
 
+    /// Says something more to an agent that is still working; it reads it before its next step.
+    pub fn tell(&self, text: &str) -> Result<(), String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("nothing to say".into());
+        }
+        if self.status().finished() {
+            return Err("the task has finished; start a new one".into());
+        }
+        self.steer.lock().expect("steer lock").push(text.to_owned());
+        self.push("user", json!({"text": text}));
+        Ok(())
+    }
+
     pub fn cancel(&self) {
         self.cancel.cancel();
     }
@@ -339,6 +355,7 @@ impl Tasks {
             next_question: AtomicU64::new(1),
             cancel: CancellationToken::new(),
             log: self.dir.as_ref().map(|d| d.join(format!("{id}.jsonl"))),
+            steer: built.agent.steering(),
         });
         task.push(
             "created",
