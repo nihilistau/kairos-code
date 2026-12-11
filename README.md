@@ -147,7 +147,14 @@ its own work). **Sessions** opens any task, session on disk or team. **Activity*
 what happened. The bar at the top shows what is running and waiting, notifications, and settings. Layouts and
 settings are saved in the browser.
 
-![The Kairos room: the camera moving from panel to panel](docs/img/kairos-room.gif)
+![The Kairos room: the camera walking up to the code window, the agents and the sessions list, then switching to the layout view](docs/img/kairos-room.gif)
+
+| | |
+|---|---|
+| ![The layout view: a sessions sidebar, a live thread, the agents and their mail, activity, plans and the GPU](docs/img/room-layout.png) The layout view | ![The 3D room with its panels on the walls](docs/img/room-3d.png) The room |
+| ![The code window in the room: messages, tool calls and a permission prompt](docs/img/room-code.png) A live thread, with a permission prompt to answer | ![The agents panel in the room: the team, a message in flight, and the mail](docs/img/room-agents.png) A team at work and its mail |
+
+The pictures show the demo data from `ui/demo/demo.py`.
 
 ```powershell
 cd ui; npm install; npm run build; cd ..
@@ -164,8 +171,8 @@ In Chrome or Edge 158+ the panels are real HTML drawn onto the walls (HTML-in-Ca
 them in 3D. Other browsers get the same room with the panels placed by CSS 3D (`?css` forces this). The
 Shannon panels come from the Kairos gateway through `--kairos` (default `http://127.0.0.1:8830`); without it
 they say so and the rest still works. `npm run dev` in `ui/` serves a hot-reloading copy on port 5190 against
-a running `kc serve`, and `python3 ui/demo/demo.py` gives it a stand-in model and a team that keeps talking, to
-work on the room without a GPU.
+a running `kc serve`, and `python3 ui/demo/demo.py` gives it a stand-in model, a team that keeps talking and a stand-in
+Kairos, to work on the room without a GPU.
 
 ## Run the benchmark yourself
 
