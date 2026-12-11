@@ -22,6 +22,8 @@ struct State {
     /// Agents that have finished: their KV is never needed again, so it isn't saved.
     retired: HashSet<String>,
     parking: bool,
+    /// Why parking turned itself off, until an agent has been told (once per manager).
+    notice: Option<String>,
     stats: SwapStats,
 }
 
@@ -52,6 +54,9 @@ pub struct SlotGuard {
     /// The agent's KV wasn't in the slot and couldn't be restored: its next request re-prefills, so a
     /// low cache hit is expected.
     pub cold: bool,
+    /// Parking just turned itself off, and why: worth a warning, since every handover from now on
+    /// re-prefills the incoming agent's whole history.
+    pub notice: Option<String>,
 }
 
 impl SlotManager {
@@ -81,7 +86,11 @@ impl SlotManager {
     pub async fn acquire(&self, who: &str, backend: &Backend) -> SlotGuard {
         let mut g = self.state.clone().lock_owned().await;
         if g.owner.as_deref() == Some(who) {
-            return SlotGuard { _g: g, cold: false };
+            return SlotGuard {
+                _g: g,
+                cold: false,
+                notice: None,
+            };
         }
         g.stats.handovers += 1;
         if let Some(prev) = g.owner.clone()
@@ -101,10 +110,16 @@ impl SlotManager {
                     g.stats.save_ms += ms;
                     g.parked.insert(prev);
                 }
-                Err(_) => {
-                    // Most likely no --slot-save-path: stop trying.
+                Err(e) => {
+                    // Most likely no --slot-save-path, or its folder doesn't exist: stop trying, and say so.
                     g.stats.failures += 1;
                     g.parking = false;
+                    g.notice = Some(format!(
+                        "slot parking is off: saving {prev}'s KV on {} failed ({e}); agents sharing the slot \
+                         will re-prefill their history at every handover. Check the server's --slot-save-path \
+                         and that its folder exists.",
+                        self.server
+                    ));
                 }
             }
         }
@@ -123,7 +138,12 @@ impl SlotManager {
             }
         }
         g.owner = Some(who.to_owned());
-        SlotGuard { _g: g, cold }
+        let notice = g.notice.take();
+        SlotGuard {
+            _g: g,
+            cold,
+            notice,
+        }
     }
 
     /// `who` has finished: its KV won't be restored, so the next handover drops it instead of saving it.

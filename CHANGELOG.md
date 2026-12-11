@@ -9,6 +9,9 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+- **Slot parking says when it turns itself off.** A failed slot save (no `--slot-save-path`, or its folder
+  missing) used to switch parking off silently, and a team then re-prefilled every handover; now the agent
+  that finds it off warns, with the server's error.
 - **Other harnesses as workers (M10).** `--worker harness:claude-code` (also `codex`, `opencode`, `pi`) hands a
   team's pieces to another harness: one headless run per brief, its output the report, its cost in the spend.
   Harnesses are TOML files (`harnesses/`, `.kc/harnesses/`, `~/.kairos-code/harnesses/`); `kc harnesses` lists

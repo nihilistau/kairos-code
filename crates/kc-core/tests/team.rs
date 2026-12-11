@@ -251,11 +251,24 @@ async fn parking_turns_off_when_the_server_cannot_save() {
     let backend = Backend::from_profile(&profile(&url)).unwrap();
     let reg = SlotRegistry::new("t2", true);
     let m = reg.for_backend(&backend).unwrap();
-    drop(m.acquire("A", &backend).await);
-    assert!(m.acquire("B", &backend).await.cold);
+    let a = m.acquire("A", &backend).await;
+    assert_eq!(a.notice, None);
+    drop(a);
+    let b = m.acquire("B", &backend).await;
+    assert!(b.cold);
+    // The agent that finds parking off is told why, once.
+    let n = b.notice.clone().unwrap();
+    assert!(
+        n.contains("slot parking is off") && n.contains("no slot save path"),
+        "{n}"
+    );
+    drop(b);
     assert!(!m.parking().await);
     // No more slot calls: the scripted server has no more answers, so a call would fail the test by hanging.
-    assert!(m.acquire("A", &backend).await.cold);
+    let a = m.acquire("A", &backend).await;
+    assert!(a.cold);
+    assert_eq!(a.notice, None);
+    drop(a);
     assert_eq!(m.stats().await.failures, 1);
 }
 

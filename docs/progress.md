@@ -842,3 +842,17 @@
   in the spend); fmt, clippy, the whole suite.
 - Next: the live check, a local orchestrator with `--worker harness:claude-code` on a small task on Beast.
 
+## 2026-12-11 — T3's third run killed again; parking that turns off now says so
+
+- The rerun of T3's third team run (12-11 03:47) was killed at 13:10, 9 h 23 m in, when the Claude desktop
+  app updated itself (System log: its service stopped, package installed 13:12): every process started from a
+  Claude Code session died with it, detached or not. The 12-10 09:23 run's silent death was most likely the
+  same. Scored as it stood: 69/75 hidden, 61/74 edge, 264 requests, 4 workers; not in `results.csv`.
+- It was slow because the launch skipped creating `D:/Files/kc-slots`: the engine's first slot save failed,
+  parking turned itself off without a word, and with two workers delegated at once every handover
+  re-prefilled (253 of 264 requests at 0% cache, late turns 2–4 minutes each). The orchestrator made no edits
+  outside `.kc/` (one write to `PLAN.md` refused), so T3's rule held.
+- Fix: when a slot save fails and parking turns off, the agent that next takes the slot gets a warning with
+  the server's error (shown and logged once). Test: `parking_turns_off_when_the_server_cannot_save`.
+- Next: rerun T3's third run with the slot folder in place and the app's auto-update held off.
+
