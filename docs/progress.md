@@ -953,3 +953,29 @@
 - Next: team runs with T4. Behaviour (requests, who stalls, score) can be checked on OpenRouter's
   qwen4-35b-a3b with the GPU idle, then one run on the engine for wall time.
 
+
+## 2026-12-12 — T4 on OpenRouter: three team runs, no clear win
+
+Three `kc eval --arm team` runs on `openrouter-qwen4-35b-a3b` (orchestrator and workers), T4 build, $0.47 in
+all. The baseline had `--stall-after 0 --reviewer-turns 80`; it still had T4's `wait` notes and orchestrator
+note, which no flag turns off.
+
+| run | hidden | edge | wall s | requests | generated | agents | hit a turn cap | cost |
+|---|---|---|---|---|---|---|---|---|
+| base (0142) | 74/75 | 69/74 | 3009 | 298 | 201,584 | 7 + reviewer | 4 | $0.2049 |
+| T4 (0143) | 74/75 | 65/74 | 1127 | 232 | 83,831 | 5 | 3 | $0.0716 |
+| T4 (0144) | 69/75 | 65/74 | 9313 | 253 | 144,523 | 7 + reviewer | 4 | $0.1953 |
+
+- The stall stop fired in no run. Every early end was a turn cap. Three runs spread from 19 minutes to 2.6
+  hours cannot separate T4 from run-to-run variation, so T4 is not shown to cut wall time.
+- What did change against the 12-11 engine run: the orchestrator passed `max_turns` on most delegates (base 6
+  of 8), and after the "in a row" note the baseline's orchestrator had a worker replace an over-complicated
+  evaluator with a simple one. In 0144 it only narrowed the brief. Reviewers took 23, 0 and 5 turns.
+- 0144's time went on w5 (4231 s of 9313): it ran one timing command (SUM over 9,999 cells) three times, killed
+  at 300 s, 600 s and 600 s, after measuring that SUM was quadratic. The repeat check missed it because
+  `timeout_s` and the "killed after" text differed. Fixed after these runs: a command killed at its timeout
+  twice is not run again (test `a_command_that_timed_out_twice_is_not_run_a_third_time`). Not yet run on a
+  real model.
+- 0144's six hidden failures: `1000.0` for `1000`, a `#NAME?` case, three `#REF!` cases (A0, A10000, AAA1) and
+  `1e+20` printed in full.
+- Next: team runs with the timeout fix; the planner (M11) with and without `--planner`.
