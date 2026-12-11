@@ -695,3 +695,13 @@ planner is given hardest is the one the 9.5-hour run broke: choose the simplest 
 The plan names who should do each milestone, but the orchestrator still has one worker profile; routing by
 the plan is left for later so this milestone can be measured on its own.
 
+
+## 2026-12-12 — A command that timed out twice is not run again
+
+In the second OpenRouter run with T4 a worker ran the same timing command three times with timeouts of 300,
+600 and 600 seconds, after measuring that it could not finish. The repeat check missed it: the arguments
+differed by `timeout_s` and the outputs by the number in "killed after". Model turns took 2 seconds; the
+waits took 25 minutes. So timeouts are counted per command with `timeout_s` left out. The second one adds a
+note and 3 stall points, and a third attempt is refused without running, for every agent and not only team
+workers, because a wait of up to 30 minutes for a known answer is never what the user wants. A command that
+is slow for a reason that changes (a server starting) can still be run with different arguments.
