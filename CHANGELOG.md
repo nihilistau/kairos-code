@@ -9,6 +9,13 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+- **The room is a working app.** Two views of the same panels: the 3D room and a standard layout with a
+  sidebar and columns of panels that can be added, closed, folded, dragged and resized. The Kairos Code panel
+  shows a thread live (messages, tool calls with their results, permission prompts and questions answered in
+  place, a box to start a task or say more to a running one). The Agents panel shows who is working, a pulse
+  when mail passes, expandable messages and each agent's own work. New Sessions and Activity panels, a top bar
+  with what is running, notifications and settings. `kc serve` adds `/v1/desk/sessions`, session and agent
+  transcripts, `active` flags on teams and agents, and `POST /tasks/{id}/tell`.
 - **Slot parking says when it turns itself off.** A failed slot save (no `--slot-save-path`, or its folder
   missing) used to switch parking off silently, and a team then re-prefilled every handover; now the agent
   that finds it off warns, with the server's error.
