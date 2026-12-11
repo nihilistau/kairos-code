@@ -683,3 +683,15 @@ push from the harness, because it re-briefed the same repair five times: after t
 row, the `wait` result tells it to change the design or split the piece. Reviewers are capped at 30 turns
 and kept to `.kc/`, because a review that edits code is an unreviewed change.
 
+## 2026-12-12 — The planner is a separate agent that can only write its plan
+
+M11 splits planning from doing. The planner is an ordinary kc agent with a role note, thinking on, and
+`writes_under` set to `.kc/plan/`, so it can read the whole project but can't start building, and `kc plan`
+is safe anywhere. Its output is files in the shape this project already uses (a `PLAN.md` table and one file
+per milestone with done-when commands), because the next agent, a person or Kairos can all read and edit
+them. `--planner PROFILE` runs it before the work with a different model: the plan is a few thousand tokens,
+so a cloud model costs cents there, while the hundreds of requests of the work stay local. The rule the
+planner is given hardest is the one the 9.5-hour run broke: choose the simplest design that meets the spec.
+The plan names who should do each milestone, but the orchestrator still has one worker profile; routing by
+the plan is left for later so this milestone can be measured on its own.
+

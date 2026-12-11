@@ -953,3 +953,12 @@
 - Next: team runs with T4. Behaviour (requests, who stalls, score) can be checked on OpenRouter's
   qwen4-35b-a3b with the GPU idle, then one run on the engine for wall time.
 
+## 2026-12-12 — M11 planner (in progress)
+
+- `kc_core::planner` (the role note with the plan format and rules, the list of profiles and harnesses that can
+  do the work, reading a plan folder, the note that tells the working agent to follow it) and `kc plan`.
+  `--planner PROFILE` on `kc run` and `kc eval` plans first; `kc eval` adds the planner's usage to the row and
+  names the arm `…+plan[profile]`. The planner writes only `.kc/plan/`.
+- Checked: 2 unit tests, a loop test (a write to `src/` refused, the plan read back); fmt, clippy, the suite.
+- Next: `kc eval --arm team` with and without a cloud planner.
+
