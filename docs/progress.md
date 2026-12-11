@@ -856,3 +856,20 @@
   the server's error (shown and logged once). Test: `parking_turns_off_when_the_server_cannot_save`.
 - Next: rerun T3's third run with the slot folder in place and the app's auto-update held off.
 
+## 2026-12-11 — M9 live check on the engine (done when: met)
+
+- On Beast, branch build, `qwen4-35b-engine` at 128k q8, scratch project with a package `mathx` and one wrong
+  test, headless `kc run --mode accept-edits --allow "Shell(python:*)" --no-session`:
+  1. Told "tests must be run with `python -m pytest -p no:cacheprovider -q`; remember it": wrote
+     `.kc/memory/testing.md` and a `MEMORY.md` line pointing to it (3 requests, 21 s).
+  2. Fresh session, "Run the tests and fix any failure.": its first command was the remembered one,
+     unprompted; fixed the test, 2 passed (7 requests, 41 s, 83% cache).
+  3. With a `changelog` skill in `.kc/skills/`, "Add a function `double(x)` with a test": added both, ran the
+     tests, then loaded the skill on its own and added a line to `CHANGELOG.md` (12 requests, 97 s). The line
+     was dated 2025-07-14: the model doesn't know the date. The skill tool's result now gives today's date.
+- Fixed prefix: 800 tokens with `--no-knowledge`, 1098 with knowledge in an empty project, 1149 with memory,
+  1251 with the skill.
+- M10 on Beast: `kc harnesses` found `claude.EXE`, `codex.EXE` and `pi`; opencode isn't installed. `pi` resolved
+  to the extensionless script beside `pi.cmd`, which Windows can't start: lookup now tries `PATHEXT` first.
+  The Claude Code worker run waits for its login on Beast.
+

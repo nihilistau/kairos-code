@@ -325,10 +325,12 @@ impl Tool for SkillTool {
             .into_iter()
             .filter(|f| f != "SKILL.md")
             .collect();
+        // The date, because skills often write dated entries and the model doesn't know today's.
         let mut out = format!(
-            "Skill {} (folder {}):\n\n{}",
+            "Skill {} (folder {}; today is {}):\n\n{}",
             skill.name,
             skill.dir.display(),
+            &utc_now()[..10],
             kc_tools::clip(body.trim(), MAX_READ)
         );
         if !files.is_empty() {
@@ -697,6 +699,10 @@ mod tests {
         let ctx = Ctx::new(d.path());
         let out = t.run(&json!({"name": "Release"}), &ctx).unwrap();
         assert!(out.contains("Run bump.py."), "{out}");
+        assert!(
+            out.contains(&format!("today is {}", &utc_now()[..10])),
+            "{out}"
+        );
         assert!(!out.contains("description: x"), "front matter is stripped");
         assert!(out.contains("Files in the folder"));
         assert!(out.contains("bump.py"));

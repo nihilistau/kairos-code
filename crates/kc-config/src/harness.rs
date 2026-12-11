@@ -177,15 +177,18 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
         return p.is_file().then(|| p.to_path_buf());
     }
     let exts: Vec<String> = if cfg!(windows) {
+        // PATHEXT first: pi and npm put an extensionless shell script beside `pi.cmd`, and Windows can't
+        // start the script. The bare name only when it already has an extension (`claude.exe`).
         let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-        std::iter::once(String::new())
-            .chain(
-                pathext
-                    .split(';')
-                    .filter(|e| !e.is_empty())
-                    .map(str::to_owned),
-            )
-            .collect()
+        let mut v: Vec<String> = pathext
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if p.extension().is_some() {
+            v.insert(0, String::new());
+        }
+        v
     } else {
         vec![String::new()]
     };
