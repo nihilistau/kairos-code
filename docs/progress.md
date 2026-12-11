@@ -843,3 +843,8 @@
   from the thread let the task finish, a follow-up started a task, a session opened in a second code window,
   a panel dragged to another column, a column resized, view switched with V and back with the layout kept.
 - Not yet: resuming a finished session from the GUI; streaming a reply token by token (text arrives per turn).
+- README pictures redone: `docs/img/kairos-room.gif` (the camera walks to the code window, the agents and the
+  sessions list, then switches to the layout view) and four stills. Recorded in headless Chrome 158 against
+  `ui/demo/demo.py`, which now also stands in for Kairos (profile, room, portrait, chat) and writes a stand-in
+  `nvidia-smi`. The GIF steps the room's clock one frame per screenshot, so the camera is smooth under
+  software rendering. The top bar no longer wraps in a narrow window.

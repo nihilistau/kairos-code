@@ -7,7 +7,9 @@ It does two things until stopped:
 - answers as an OpenAI-compatible model on 127.0.0.1:8099 with a scripted agent (search, read, a shell
   command that needs permission, then an answer), slowly enough to watch;
 - keeps a made-up Kairos Code home in <folder>/home alive: a session being written and a team whose
-  agents send each other mail and log tool calls.
+  agents send each other mail and log tool calls;
+- stands in for the Kairos gateway on the same port (a profile, a room with Shannon, a drawn portrait, a
+  chat that answers), and writes a stand-in `nvidia-smi` to <folder>/bin for machines without a GPU.
 """
 import json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,16 +24,62 @@ STEPS = [
 ]
 
 
+CHAT = [
+    {"speaker": "_world", "text": "Late afternoon. The screens on the walls are busy."},
+    {"speaker": "you", "text": "How is the importer work going?"},
+    {"speaker": "shannon", "text": "The team has it. w1 is on the reader, w2 on the writer, and r1 is reviewing as they finish."},
+]
+PORTRAIT = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500"><defs>
+<linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2a44"/><stop offset="1" stop-color="#0b111b"/></linearGradient>
+<linearGradient id="h" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8b64c"/><stop offset="1" stop-color="#a8642c"/></linearGradient></defs>
+<rect width="400" height="500" fill="url(#b)"/><circle cx="300" cy="90" r="120" fill="#46d9e6" opacity=".08"/>
+<path d="M95 500c0-110 50-165 105-165s105 55 105 165z" fill="#22344f"/>
+<path d="M118 215c-8-95 40-150 86-150s98 50 84 150c-6 60-22 110-30 130H140c-10-25-18-80-22-130z" fill="url(#h)"/>
+<ellipse cx="200" cy="225" rx="62" ry="78" fill="#f0d2b8"/><path d="M138 205c10-60 50-80 70-78 30 2 52 30 56 76-30-8-50-30-58-52-12 26-36 46-68 54z" fill="url(#h)"/>
+<circle cx="176" cy="232" r="5" fill="#2a3346"/><circle cx="224" cy="232" r="5" fill="#2a3346"/>
+<path d="M182 266q18 12 36 0" stroke="#b5626a" stroke-width="4" fill="none" stroke-linecap="round"/></svg>"""
+
+
 class Model(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
     def do_GET(self):
+        path = self.path.split("?")[0]
+        if path.endswith("/portrait"):
+            self.send_response(200); self.send_header("content-type", "image/svg+xml"); self.end_headers()
+            self.wfile.write(PORTRAIT.encode())
+            return
+        out = {"status": "ok"}
+        if path == "/v1/profiles":
+            out = {"default_user": "you", "users": [{"name": "you", "world": "demo"}]}
+        elif path.endswith("/room"):
+            out = {"location": {"name": "The study", "description": "A quiet room with a long desk."}, "focus": "shannon",
+                   "people": [{"id": "you", "name": "You", "you": True}, {"id": "shannon", "name": "Shannon", "mood": "curious", "outfit": ""}],
+                   "rows": CHAT}
         self.send_response(200); self.send_header("content-type", "application/json"); self.end_headers()
-        self.wfile.write(b'{"status":"ok"}')
+        self.wfile.write(json.dumps(out).encode())
+
+    def kairos_chat(self, body):
+        self.send_response(200); self.send_header("content-type", "text/event-stream"); self.end_headers()
+
+        def send(obj):
+            self.wfile.write(f"data: {json.dumps(obj)}\n\n".encode()); self.wfile.flush()
+
+        if body.get("text"):
+            row = {"speaker": "you", "text": body["text"]}
+            CHAT.append(row); send({"event": "said", "row": row})
+        send({"event": "speaker", "id": "shannon", "name": "Shannon"})
+        reply = "I was just watching the team split the importer. Two of them are done already."
+        for word in reply.split(" "):
+            send({"event": "delta", "text": word + " "}); time.sleep(0.06)
+        row = {"speaker": "shannon", "text": reply}
+        CHAT.append(row); send({"event": "done", "row": row, "mood": "pleased"})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
+        if self.path.startswith("/v1/worlds/"):
+            return self.kairos_chat(body)
         msgs = body.get("messages", [])
         last_user = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=0)
         done = sum(1 for m in msgs[last_user:] if m.get("role") == "tool")
@@ -114,11 +162,17 @@ def main():
         f.write("fn main() {\n    let args = Args::parse();\n    if args.verbose {\n        println!(\"verbose on\");\n    }\n}\n")
     with open(os.path.join(proj, "milestones", "M1-importer.md"), "w") as f:
         f.write("# M1 — Importer\n\n## Done when\n- the reader and writer are separate\n- the import tests pass\n")
+    os.makedirs(os.path.join(root, "bin"), exist_ok=True)
+    smi = os.path.join(root, "bin", "nvidia-smi")
+    with open(smi, "w") as f:
+        f.write("#!/bin/sh\ns=$(date +%s)\necho \"NVIDIA GeForce RTX 2060, $((70 + s % 27)), $((9200 + (s * 37) % 2300)), 12288, $((61 + s % 9)), $((140 + s % 25)).0, 170.0, 1890, 55\"\n")
+    os.chmod(smi, 0o755)
     prof = os.path.join(root, "demo.toml")
     with open(prof, "w") as f:
         f.write(f'name = "demo"\nbackend = "openai-compat"\nbase_url = "http://127.0.0.1:{PORT}"\nmodel = "demo"\ncontext = 32768\n')
     print(f"Model on 127.0.0.1:{PORT}; home in {home}. Now run:\n")
-    print(f"  KC_HOME={home} kc serve --profile {prof} --cwd {proj} --project Demo={proj}\n")
+    print(f"  KC_HOME={home} kc serve --profile {prof} --cwd {proj} --project Demo={proj} --kairos http://127.0.0.1:{PORT}\n")
+    print(f"(without a GPU, put {os.path.join(root, 'bin')} first on PATH for a stand-in nvidia-smi)\n")
     print("and open http://127.0.0.1:7878/room/", flush=True)
     threading.Thread(target=keep_alive, args=(home, proj), daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORT), Model).serve_forever()
