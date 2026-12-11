@@ -953,7 +953,6 @@
 - Next: team runs with T4. Behaviour (requests, who stalls, score) can be checked on OpenRouter's
   qwen4-35b-a3b with the GPU idle, then one run on the engine for wall time.
 
-
 ## 2026-12-12 — T4 on OpenRouter: three team runs, no clear win
 
 Three `kc eval --arm team` runs on `openrouter-qwen4-35b-a3b` (orchestrator and workers), T4 build, $0.47 in
@@ -979,3 +978,40 @@ note, which no flag turns off.
 - 0144's six hidden failures: `1000.0` for `1000`, a `#NAME?` case, three `#REF!` cases (A0, A10000, AAA1) and
   `1e+20` printed in full.
 - Next: team runs with the timeout fix; the planner (M11) with and without `--planner`.
+
+## 2026-12-12 — M11 planner
+
+- `kc_core::planner` (the role note with the plan format and rules, the list of profiles and harnesses that can
+  do the work, reading a plan folder, the note that tells the working agent to follow it) and `kc plan`.
+  `--planner PROFILE` on `kc run` and `kc eval` plans first; `kc eval` adds the planner's usage to the row and
+  names the arm `…+plan[profile]`. The planner writes only `.kc/plan/`.
+- Checked: 2 unit tests, a loop test (a write to `src/` refused, the plan read back); fmt, clippy, the suite.
+- Next: `kc eval --arm team` with and without a cloud planner.
+
+## 2026-12-12 — M11 on OpenRouter: team runs with and without a planner
+
+Four more `kc eval --arm team` runs on `openrouter-qwen4-35b-a3b`, build 81232e9 (T4, the timeout fix, the
+planner), $0.63 in all. Two had `--planner openrouter-glm-5.3`.
+
+| run | hidden | edge | wall s | requests | generated | agents | hit a turn cap | cost |
+|---|---|---|---|---|---|---|---|---|
+| no planner (0428) | 75/75 | 70/74 | 4584 | 308 | 227,722 | 10 | 5 | $0.2201 |
+| no planner (0429) | 75/75 | 71/74 | 1303 | 243 | 78,933 | 5 | 2 | $0.0866 |
+| planner (0430) | 75/75 | 68/74 | 2545 | 186 | 137,240 | 6 | 1 | $0.1468 |
+| planner (0431) | 74/75 | 69/74 | 1281 | 220 | 121,531 | 6 | 0 | $0.1758 |
+
+- The planner took 9 requests, about 52 s and $0.02 each time, and wrote PLAN.md with 5 and 6 milestones.
+  Both plans asked for a work stack only for the dependency walk, not the AST-level stack machine of the
+  12-11 run.
+- With a planner: 42 and 21 minutes, 1 turn cap in two runs. Without: 76 and 22 minutes, 7 caps. Scores are
+  the same but for one hidden test. Two runs a side is a hint, not a result: the seven runs of this build
+  spread from 19 minutes to 2.6 hours.
+- 0431 followed the plan closely (one worker per milestone, in order, 5 of 6 briefs naming `.kc/plan`), passed
+  no `max_turns` and hit no cap. 0430 bundled several milestones per worker and named the plan in one brief
+  only. The follow note now says one milestone per agent and to name the milestone file in each brief; not
+  rerun since.
+- The stall stop fired in none of the seven runs and no command timed out twice, so neither the stop nor the
+  timeout refusal has been seen working on a real model. Every early end was a turn cap.
+- In both no-planner runs the first worker died on its first request with OpenRouter's "error decoding
+  response body"; the orchestrator delegated again.
+- Not measured: wall time on the engine, where the local runs took 1.7 to 9.5 hours.

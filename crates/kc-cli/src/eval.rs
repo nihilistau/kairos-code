@@ -210,6 +210,22 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
     let t0 = Instant::now();
     let mut stops = Vec::new();
     let mut printer = Printer::new(a.show_reasoning);
+    // With --planner, the plan is made first (its tokens, cost and time count in the row) and the first
+    // prompt is told to follow it.
+    let mut planned = None;
+    let mut first_prompt = prompts[0].to_owned();
+    if let Some(planner) = &a.team.planner {
+        let (note, used, name) =
+            crate::plan::first(&root, &a.model, planner, prompts[0], &mut printer, &cancel).await?;
+        eprintln!("\nplanner ({name}): {}", summary(StopReason::Done, &used));
+        if let Some(note) = note {
+            first_prompt = format!("{note}\n\n{first_prompt}");
+        }
+        planned = Some((name, used));
+    }
+    let prompts: Vec<&str> = std::iter::once(first_prompt.as_str())
+        .chain(prompts[1..].iter().copied())
+        .collect();
     for (i, prompt) in prompts.iter().enumerate() {
         eprintln!(
             "\n=== step {}/{}: {}",
@@ -248,6 +264,10 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
             totals.add(t);
         }
         arm = format!("team[{}]", a.team.worker.as_deref().unwrap_or(""));
+    }
+    if let Some((name, used)) = &planned {
+        totals.add(used);
+        arm = format!("{arm}+plan[{name}]");
     }
 
     let s = score(&root, &hidden, a.hidden_total)?;

@@ -75,6 +75,7 @@ kc ask -P openrouter-qwen4-35b-a3b "Say hello"
 | `kc` | The interactive TUI in the current folder; `/help` lists its commands |
 | `kc resume [N]` / `kc sessions` | Continue a saved session / list them |
 | `kc run -p "task"` | Run a task headless and print a summary |
+| `kc plan "goal"` | The planner writes `.kc/plan/PLAN.md` and a file per milestone; `--planner <profile>` on `kc run` plans first, then works to the plan |
 | `kc ask "question"` | One question, streamed, with token and speed stats |
 | `kc eval` | Run the benchmark and add a row to `eval/results.csv` |
 | `kc dashboard` | Build `eval/dashboard.html` from the results |
