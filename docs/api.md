@@ -48,6 +48,7 @@ Every event has `seq` (1, 2, 3, …), `time` (ms since the epoch) and `type`, pl
 | `refused` | `name`, `summary`, `reason`: a call the permission rules refused |
 | `question` | `question_id`, `kind` (`permission` or `question`). A permission has `tool`, `summary` and `reason`; a question has `text` |
 | `answered` | `question_id`, `answer`, `note` |
+| `user` | `text` (said to the running task with `/tell`) |
 | `warning`, `info`, `steered` | `message` |
 | `compacted` | `before`, `after` (tokens) |
 | `finished` | `status`, `stop`, `result`, `error` |
@@ -94,6 +95,7 @@ A client configuration for `kc mcp` over stdio:
 | GET | `/tasks/{id}/events` | `?since=&wait=&limit=` (wait in seconds, max 120; limit default 200) | `{events, next, more, status}` |
 | GET | `/tasks/{id}/stream` | `?since=` | server-sent events until the task finishes: event name = `type`, id = `seq`, data = the event as JSON |
 | POST | `/tasks/{id}/answer` | `{"question_id", "answer", "note"?}` | `{ok, status}`, or 409 if nothing waits for that answer |
+| POST | `/tasks/{id}/tell` | `{"text"}` | `{ok}`: more for a running task, which reads it before its next step (a `user` event); 409 once it has finished |
 | POST | `/tasks/{id}/cancel` | | `{ok}` |
 | POST | `/mcp` | one MCP JSON-RPC message | the JSON-RPC reply (streamable HTTP, JSON replies), or 202 for a notification |
 
@@ -107,7 +109,10 @@ Errors come back as `{"error": "…"}` with 400, 401, 404 or 409.
 |---|---|---|---|
 | GET | `/room/…` | | the built room (`ui/dist`, or `--ui <dir>`); no token needed, it holds none |
 | GET | `/v1/desk/plans` | | `{projects: [{name, root, exists, milestones, progress, live}]}` for each `--project NAME=FOLDER` (default: the `--cwd` project). A milestone (`M4`) is `done` once a `docs/progress.md` heading names it; a track (`E`, `T`) has `reached`, the latest part named. `live` is the newest `.kc/plan.md` files below the folder |
-| GET | `/v1/desk/mail` | | `{home, teams: [{id, project, modified, messages, agents, logs}]}`: the six newest team mailboxes under `<KC_HOME>/sessions` |
+| GET | `/v1/desk/mail` | | `{home, teams: [{id, project, modified, active, messages, agents, logs}]}`: the six newest team mailboxes under `<KC_HOME>/sessions`. `active` (on a team and on each agent) means its files were written in the last 20 s |
+| GET | `/v1/desk/sessions` | | `{home, projects: [{slug, name, root, total, active, sessions: [{id, title, modified, active, profile, team}]}]}`: every project with sessions on disk and its 40 newest |
+| GET | `/v1/desk/sessions/{project}/{id}?limit=` | | `{id, root, profile, modified, active, total, items}`: a session as items (`user`, `assistant`, `reasoning`, `tool`, `tool_end`, `info`, `stop`), the last `limit` (400) of them |
+| GET | `/v1/desk/teams/{team}/agents/{agent}?limit=` | | `{modified, active, total, items}`: the same kind of items from one agent's run log |
 | GET | `/v1/desk/gpu` | | `{available, gpus: [{name, util, mem_used, mem_total, temp, power, power_limit, clock, fan}], time}` from `nvidia-smi`, at most one call per 1.5 s |
 | any | `/kairos/…` | passed on | whatever the Kairos gateway at `--kairos` (default `http://127.0.0.1:8830`, `off` for none) answers, streamed; 502 if it isn't answering |
 

@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { api } from './api.js'
 import { hueOf } from './moods.js'
 import { createRoom, supportsHtmlInCanvas, PX_PER_M, ROOM } from './room3d.js'
-import { Panel, usePoll, ChatBody, PortraitBody, PlansBody, MailBody, TasksBody, GpuBody } from './panels.jsx'
+import { useDesk } from './store.jsx'
+import { TYPES, PanelBody, usePanelHead } from './registry.jsx'
+
+// The 3D view: the same panels as the standard view, hung on the walls of a room.
 
 const HIC = supportsHtmlInCanvas() && !new URLSearchParams(location.search).has('css')
 const BACK = -ROOM.d / 2 + 0.01, LEFT = -ROOM.w / 2 + 0.01, RIGHT = ROOM.w / 2 - 0.01
@@ -21,17 +23,10 @@ const SLOTS = [
 ].map((q) => ({ ...q, px: [Math.round(q.w * PX_PER_M), Math.round(q.h * PX_PER_M)] }))
 const SLOT = Object.fromEntries(SLOTS.map((q) => [q.id, q]))
 
-// The panels and where they hang until moved. 'hidden' takes a panel off the walls.
-const PANELS = [
-  { id: 'portrait', key: '1', title: 'Shannon', glow: '#e8b64c', slot: 'back-l' },
-  { id: 'chat', key: '2', title: 'Chat', glow: '#46d9e6', slot: 'back-c' },
-  { id: 'plans', key: '3', title: 'Plans', glow: '#9f8cff', slot: 'left-b' },
-  { id: 'tasks', key: '4', title: 'Kairos Code', glow: '#4ad98a', slot: 'left-f' },
-  { id: 'mail', key: '5', title: 'Agents', glow: '#f59e0b', slot: 'right-b' },
-  { id: 'gpu', key: '6', title: 'GPU', glow: '#e2685b', slot: 'right-f' },
-]
+// One of every kind of panel, and where each hangs until moved. 'hidden' keeps a panel off the walls.
+const PANELS = TYPES.map((t, i) => ({ id: t.type, key: String(i + 1), title: t.title, glow: t.glow, slot: t.slot }))
 const DEFAULT_LAYOUT = Object.fromEntries(PANELS.map((p) => [p.id, p.slot]))
-const LAYOUT_KEY = 'kc-room-layout'
+const LAYOUT_KEY = 'kc-room-walls'
 
 function loadLayout() {
   try {
@@ -61,7 +56,24 @@ const hslRgb = (h, s, l) => {
   return [f(0), f(8), f(4)]
 }
 
-export default function Desk() {
+function RoomPanel({ spec, hic, picked, setEl }) {
+  const head = usePanelHead(spec.id, spec.id)
+  return (
+    <div ref={setEl} className={`dpanel dp-${spec.id} ${picked ? 'picked' : ''}`} style={{ width: `${spec.px[0]}px`, height: `${spec.px[1]}px` }}
+         {...(hic ? { drawable: '' } : {})} data-panel={spec.id}>
+      <header className="dp-head">
+        <span className="dp-key">{spec.key}</span>
+        <span className="dp-title">{head.title}</span>
+        <span className="grow" />
+        {(picked || head.status) && <span className="dp-status">{!picked && head.tone && <span className={`dot ${head.tone}`} />}{picked ? 'moving…' : head.status}</span>}
+      </header>
+      <div className="dp-body"><PanelBody type={spec.id} panelKey={spec.id} /></div>
+    </div>
+  )
+}
+
+export default function Room() {
+  const d = useDesk()
   const canvas = useRef(null)
   const overlay = useRef(null)
   const els = useRef({})
@@ -69,47 +81,7 @@ export default function Desk() {
   const [focused, setFocused] = useState(-1)
   const [touring, setTouring] = useState(false)
   const [err, setErr] = useState('')
-
-  // The world side: profile, room, chat.
-  const [profiles, setProfiles] = useState(null)
-  const user = localStorage.getItem('kc-kairos-user') || profiles?.default_user || profiles?.users?.[0]?.name
-  const profile = profiles?.users?.find((u) => u.name === user)
-  const world = profile?.world
-  const [room, setRoom] = useState(null)
-  const [live, setLive] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const [chatErr, setChatErr] = useState('')
-  const [bust, setBust] = useState(0)
-
-  useEffect(() => { api.profiles().then(setProfiles).catch((e) => setChatErr(`Kairos isn't answering (kc serve --kairos <url>): ${e.message}`)) }, [])
-  const reload = () => world && user && api.room(world, user).then(setRoom).catch((e) => setChatErr(e.message))
-  useEffect(() => { reload(); const t = setInterval(() => { if (!busy) reload() }, 30000); return () => clearInterval(t) }, [world, user])
-
-  const send = async (text) => {
-    if (!world || busy) return
-    setBusy(true); setLive(null)
-    try {
-      await api.chat(world, user, text, (ev) => {
-        if (ev.event === 'said') setRoom((r) => r && { ...r, rows: [...r.rows, ev.row] })
-        else if (ev.event === 'speaker') setLive({ speaker: ev.id, name: ev.name, text: '' })
-        else if (ev.event === 'delta') setLive((l) => l && { ...l, text: l.text + ev.text })
-        else if (ev.event === 'replace') setLive((l) => l && { ...l, text: ev.text })
-        else if (ev.event === 'done') {
-          setRoom((r) => r && { ...r, rows: [...r.rows, ev.row], people: r.people.map((p) => (p.id === ev.row.speaker ? { ...p, mood: ev.mood } : p)) })
-          setLive(null); setBust((b) => b + 1)
-        } else if (ev.event === 'error') { setLive(null); setChatErr(ev.message) }
-      })
-    } catch (e) { setChatErr(e.message) } finally { setBusy(false) }
-  }
-
-  // The desk side: plans, mail, tasks, GPU.
-  const [plans, plansErr] = usePoll(api.deskPlans, 20000)
-  const [mail, mailErr] = usePoll(api.deskMail, 5000)
-  const [tick, setTick] = useState(0)
-  const [tasks, tasksErr] = usePoll(api.deskTasks, 4000, [tick])
-  const [gpu, gpuErr] = usePoll(api.deskGpu, 2000)
-
-  const focus = room?.people?.find((p) => p.id === (live?.speaker || room?.focus)) || room?.people?.find((p) => !p.you)
+  const mood = d.kairos.person?.mood
 
   // Where each panel hangs, and arranging: pick a panel up, put it down on another panel (they swap)
   // or on an empty spot. Saved in this browser.
@@ -135,7 +107,7 @@ export default function Desk() {
   const entries = useRef(null)
   useEffect(() => {
     entries.current = [
-      ...PANELS.map((p) => ({ ...SLOT[p.slot], ...p, el: els.current[p.id], glow: rgb(p.glow) })),
+      ...PANELS.map((p) => ({ ...(SLOT[p.slot] || SLOTS[0]), ...p, hidden: !SLOT[p.slot], el: els.current[p.id], glow: rgb(p.glow) })),
       ...SLOTS.map((q) => ({ ...q, id: `ghost-${q.id}`, el: els.current[`ghost-${q.id}`], glow: [0.35, 0.45, 0.55], hidden: true })),
     ]
     try {
@@ -143,6 +115,7 @@ export default function Desk() {
     } catch (e) { setErr(e.message) }
     const keys = (e) => {
       if (e.target.closest?.('input, textarea, select')) { if (e.key === 'Escape') e.target.blur(); return }
+      if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.modal')) return
       const r = roomRef.current
       if (!r) return
       if (r.arranging) {
@@ -151,7 +124,7 @@ export default function Desk() {
         return
       }
       if (e.key === 'Escape' || e.key === '0') r.focus(-1)
-      else if (new RegExp(`^[1-${PANELS.length}]$`).test(e.key)) r.focus(Number(e.key) - 1)
+      else if (new RegExp(`^[1-${PANELS.length}]$`).test(e.key) && !entries.current[Number(e.key) - 1].hidden) r.focus(Number(e.key) - 1)
       else if (e.key === 't') { r.setTour(!r.touring); setTouring(r.touring) }
       else if (e.key === 'a') setArranging(true)
     }
@@ -177,29 +150,33 @@ export default function Desk() {
 
   // Her mood tints the chat panel's light.
   useEffect(() => {
-    const c = hslRgb(hueOf(focus?.mood), 0.6, 0.6)
-    roomRef.current?.setGlow?.(1, c)
-  }, [focus?.mood])
+    const c = hslRgb(hueOf(mood), 0.6, 0.6)
+    roomRef.current?.setGlow?.(PANELS.findIndex((p) => p.id === 'chat'), c)
+  }, [mood])
+
+  // Something asked for a panel (a notification, a click in the sessions list): hang it if it is off the
+  // walls, then walk up to it.
+  const wantedSeen = useRef(d.wanted?.n)
+  useEffect(() => {
+    const w = d.wanted
+    if (!w || wantedSeen.current === w.n) return
+    wantedSeen.current = w.n
+    if (w.key === 'new') d.setTarget('code', w.target)
+    const i = PANELS.findIndex((p) => p.id === w.type)
+    if (i < 0) return
+    if (layout[w.type] === 'hidden') {
+      const free = SLOTS.find((q) => !occupied.has(q.id))
+      if (free) setLayout(place(layout, w.type, free.id))
+    }
+    setArranging(false)
+    const t = setTimeout(() => roomRef.current?.focus(i), 60)
+    return () => clearTimeout(t)
+  }, [d.wanted?.n])
 
   const panelsJsx = PANELS.map((panel) => {
-    const q = SLOT[layout[panel.id]] || SLOT[panel.slot]
-    const spec = { ...panel, px: q.px }
-    const ref = (el) => { if (el) els.current[spec.id] = el }
-    const p = { spec, ref, hic: HIC, className: picked === panel.id ? 'picked' : '' }
-    const moving = picked === panel.id ? 'moving…' : null
-    switch (spec.id) {
-      case 'portrait': return <Panel key={spec.id} {...p} title={focus?.name || 'Shannon'} className={`dp-portrait ${p.className}`} status={moving}>
-        <PortraitBody world={world} person={focus} bust={bust} location={room?.location} speaking={!!live} /></Panel>
-      case 'chat': return <Panel key={spec.id} {...p} title={`Chat${room ? ` · ${room.location.name}` : ''}`} status={moving || (busy ? 'speaking' : '')}>
-        <ChatBody room={room} live={live} busy={busy} error={chatErr} onSend={send} /></Panel>
-      case 'plans': return <Panel key={spec.id} {...p} title="Plans" status={moving}><PlansBody data={plans} error={plansErr} /></Panel>
-      case 'tasks': return <Panel key={spec.id} {...p} title="Kairos Code" status={moving || (tasks ? (tasks.online ? 'serving' : 'offline') : '')}>
-        <TasksBody data={tasks} error={tasksErr} onChanged={() => setTick((t) => t + 1)} /></Panel>
-      case 'mail': return <Panel key={spec.id} {...p} title="Agents and mailboxes" status={moving}><MailBody data={mail} error={mailErr} /></Panel>
-      case 'gpu': return <Panel key={spec.id} {...p} title="GPU" status={moving || (gpu?.gpus?.[0] ? `${Math.round(gpu.gpus[0].util)}%` : '')}>
-        <GpuBody data={gpu} error={gpuErr} tasks={tasks} /></Panel>
-      default: return null
-    }
+    const q = SLOT[layout[panel.id]] || SLOT[panel.slot] || SLOTS[0]
+    return <RoomPanel key={panel.id} spec={{ ...panel, px: q.px }} hic={HIC} picked={picked === panel.id}
+      setEl={(el) => { if (el) els.current[panel.id] = el }} />
   })
   const pickedTitle = PANELS.find((p) => p.id === picked)?.title
   const ghostsJsx = SLOTS.map((q) => (
@@ -240,8 +217,6 @@ export default function Desk() {
         </aside>
       )}
       <nav className="desk-hud">
-        <span className="hud-brand" title="Kairos + Kairos Code">Kairos</span>
-        <span className="hud-sep" />
         {PANELS.map((p, i) => layout[p.id] !== 'hidden' && (
           <button key={p.id} className={`hud-btn ${focused === i ? 'on' : ''}`} disabled={arranging} onClick={() => roomRef.current?.focus(focused === i ? -1 : i)} title={`${p.title} (${p.key})`}>
             <kbd>{p.key}</kbd>{p.title}

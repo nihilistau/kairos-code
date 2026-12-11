@@ -157,6 +157,14 @@ async fn a_task_asks_and_finishes_over_http() {
         409,
         "an unclear answer leaves the question open"
     );
+    // Something more for the agent while it works: it reads it before its next request.
+    let told = c
+        .post(format!("{base}/tasks/{id}/tell"))
+        .json(&json!({"text": "Also keep it short."}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(told.status(), 200);
     let ok = c
         .post(format!("{base}/tasks/{id}/answer"))
         .json(&json!({"question_id": q["question_id"], "answer": "allow"}))
@@ -186,7 +194,24 @@ async fn a_task_asks_and_finishes_over_http() {
         let seen = seen.lock().unwrap();
         let last = seen[2]["messages"].as_array().unwrap().last().unwrap();
         assert_eq!(last["content"], "The user answered: Ada");
+        assert!(
+            seen[2]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["content"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("Also keep it short."))),
+            "what was told reached the model"
+        );
     }
+    let late = c
+        .post(format!("{base}/tasks/{id}/tell"))
+        .json(&json!({"text": "One more thing."}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(late.status(), 409, "a finished task takes no more");
 
     // Prefix ids work; the event log is on disk.
     let st: Value = c

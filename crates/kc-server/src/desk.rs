@@ -45,6 +45,38 @@ impl Desk {
     pub fn mail(&self) -> Value {
         mailboxes(self.kc_home.as_deref(), Some(&std::env::temp_dir()), 6, 40)
     }
+
+    /// Every project with sessions on disk, and its newest sessions.
+    pub fn sessions(&self) -> Value {
+        sessions(self.kc_home.as_deref(), 40)
+    }
+
+    /// One session's conversation, as the items the code window shows. None when there is no such file.
+    pub fn transcript(&self, project: &str, id: &str, limit: usize) -> Option<Value> {
+        if !safe(project) || !safe(id) {
+            return None;
+        }
+        let p = self
+            .kc_home
+            .as_ref()?
+            .join("sessions")
+            .join(project)
+            .join(format!("{id}.jsonl"));
+        p.is_file().then(|| transcript(&p, limit))
+    }
+
+    /// What one agent of a team has been doing, from its run log.
+    pub fn agent_log(&self, team: &str, agent: &str, limit: usize) -> Option<Value> {
+        if !safe(team) || !safe(agent) || agent == "mail" {
+            return None;
+        }
+        let dirs = team_dirs(self.kc_home.as_deref(), Some(&std::env::temp_dir()));
+        let (_, _, dir) = dirs
+            .into_iter()
+            .find(|(_, _, d)| d.file_name().is_some_and(|n| n == team))?;
+        let p = dir.join(format!("{agent}.jsonl"));
+        p.is_file().then(|| agent_log(&p, limit))
+    }
 }
 
 fn read(p: &Path) -> String {
@@ -286,15 +318,8 @@ fn tail_jsonl(p: &Path, n: usize) -> Vec<Value> {
     out
 }
 
-/// The newest teams' mailboxes, with who sent and got how much: sessions' teams under `home`, and
-/// `kc eval`'s teams (`kc-eval-*-team`) in `eval_dir`, listed as project "eval".
-pub fn mailboxes(
-    home: Option<&Path>,
-    eval_dir: Option<&Path>,
-    teams: usize,
-    per_team: usize,
-) -> Value {
-    let mut out = json!({"home": home.map(|h| h.display().to_string()), "teams": []});
+/// Every team folder with a mailbox, newest first: (mailbox mtime, project, folder).
+fn team_dirs(home: Option<&Path>, eval_dir: Option<&Path>) -> Vec<(f64, String, PathBuf)> {
     let mut found: Vec<(f64, String, PathBuf)> = vec![];
     for team in eval_dir
         .and_then(|d| std::fs::read_dir(d).ok())
@@ -328,6 +353,46 @@ pub fn mailboxes(
         }
     }
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found
+}
+
+/// Seconds since a file last changed; a file written this recently belongs to something still running.
+const ACTIVE_SECS: f64 = 20.0;
+
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+fn is_active(modified: f64) -> bool {
+    modified > 0.0 && now() - modified < ACTIVE_SECS
+}
+
+/// One path component from a URL: no separators, no drive, no `..`.
+fn safe(part: &str) -> bool {
+    !part.is_empty() && part != "." && part != ".." && !part.contains(['/', '\\', ':'])
+}
+
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        return s.to_owned();
+    }
+    let mut out: String = s.chars().take(n).collect();
+    out.push('…');
+    out
+}
+
+/// The newest teams' mailboxes, with who sent and got how much: sessions' teams under `home`, and
+/// `kc eval`'s teams (`kc-eval-*-team`) in `eval_dir`, listed as project "eval".
+pub fn mailboxes(
+    home: Option<&Path>,
+    eval_dir: Option<&Path>,
+    teams: usize,
+    per_team: usize,
+) -> Value {
+    let mut out = json!({"home": home.map(|h| h.display().to_string()), "teams": []});
+    let found = team_dirs(home, eval_dir);
     let mut list = vec![];
     for (modified, project, team) in found.into_iter().take(teams) {
         let msgs: Vec<Value> = tail_jsonl(&team.join("mail.jsonl"), per_team)
@@ -359,6 +424,15 @@ pub fn mailboxes(
             let last: String = m["text"].as_str().unwrap().chars().take(160).collect();
             agents[f]["last"] = json!(last);
         }
+        // An agent is at work while its run log is being written. The orchestrator's log is the session's,
+        // not in the team folder, so it counts as at work while it is part of the newest mail.
+        let newest = msgs.last().filter(|_| is_active(modified));
+        for a in &mut agents {
+            let m = mtime(&team.join(format!("{}.jsonl", a["id"].as_str().unwrap_or(""))));
+            let in_newest = newest.is_some_and(|n| n["from"] == a["id"] || n["to"] == a["id"]);
+            a["modified"] = json!(m);
+            a["active"] = json!(is_active(m) || (m == 0.0 && in_newest));
+        }
         let mut logs: Vec<String> = std::fs::read_dir(&team)
             .into_iter()
             .flatten()
@@ -381,13 +455,223 @@ pub fn mailboxes(
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
+        let active = is_active(modified) || agents.iter().any(|a| a["active"] == true);
         list.push(
-            json!({"id": id, "project": project, "modified": modified, "messages": msgs,
-                         "agents": agents, "logs": logs}),
+            json!({"id": id, "project": project, "modified": modified, "active": active,
+                   "messages": msgs, "agents": agents, "logs": logs}),
         );
     }
     out["teams"] = json!(list);
     out
+}
+
+/// Projects under `<home>/sessions` with their newest sessions: title (the first thing asked), when it last
+/// changed, whether it is being written now, and whether it has a team.
+pub fn sessions(home: Option<&Path>, per_project: usize) -> Value {
+    let mut projects = vec![];
+    let root = home.map(|h| h.join("sessions"));
+    for proj in root
+        .iter()
+        .filter_map(|s| std::fs::read_dir(s).ok())
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+    {
+        let slug = proj.file_name().to_string_lossy().into_owned();
+        let mut files: Vec<(f64, PathBuf)> = std::fs::read_dir(proj.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "jsonl"))
+            .map(|p| (mtime(&p), p))
+            .collect();
+        if files.is_empty() {
+            continue;
+        }
+        files.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let total = files.len();
+        let mut folder = String::new();
+        let list: Vec<Value> = files
+            .into_iter()
+            .take(per_project)
+            .map(|(modified, p)| {
+                let id = p
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let (head, title) = session_head(&p);
+                if folder.is_empty() {
+                    folder = head["root"].as_str().unwrap_or_default().to_owned();
+                }
+                let team = proj.path().join(format!("{id}-team"));
+                json!({"id": id, "title": title, "modified": modified, "active": is_active(modified),
+                       "profile": head["profile"], "created": head["created"],
+                       "bytes": std::fs::metadata(&p).map_or(0, |m| m.len()),
+                       "team": team.join("mail.jsonl").is_file().then(|| format!("{id}-team"))})
+            })
+            .collect();
+        // The folder may be a Windows path read on Linux, so split on both separators.
+        let name = folder
+            .rsplit(['/', '\\'])
+            .find(|p| !p.is_empty())
+            .map_or_else(|| slug.clone(), str::to_owned);
+        projects.push(json!({"slug": slug, "name": name, "root": folder, "total": total,
+                             "modified": list[0]["modified"], "active": list.iter().any(|s| s["active"] == true),
+                             "sessions": list}));
+    }
+    projects.sort_by(|a, b| {
+        b["modified"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .total_cmp(&a["modified"].as_f64().unwrap_or(0.0))
+    });
+    json!({"home": home.map(|h| h.display().to_string()), "projects": projects})
+}
+
+/// A session file's first line and the first thing the user asked, read from its first 256 KB.
+fn session_head(p: &Path) -> (Value, String) {
+    use std::io::Read;
+    let mut buf = vec![];
+    if let Ok(f) = std::fs::File::open(p) {
+        let _ = f.take(256_000).read_to_end(&mut buf);
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let mut head = json!({});
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        match v["type"].as_str() {
+            Some("session") => head = v,
+            Some("message") if v["message"]["role"] == "user" => {
+                let first = v["message"]["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("");
+                return (head, clip(first.trim(), 140));
+            }
+            _ => {}
+        }
+    }
+    (head, String::new())
+}
+
+/// Turns one chat message into what the code window shows: what was said, the model's reasoning, each tool
+/// call and each tool result.
+fn message_items(m: &Value, out: &mut Vec<Value>) {
+    let text = m["content"].as_str().unwrap_or("").trim();
+    match m["role"].as_str().unwrap_or("") {
+        "user" => out.push(json!({"kind": "user", "text": clip(text, 6000)})),
+        "assistant" => {
+            if let Some(r) = m["reasoning"]
+                .as_str()
+                .map(str::trim)
+                .filter(|r| !r.is_empty())
+            {
+                out.push(json!({"kind": "reasoning", "text": clip(r, 3000)}));
+            }
+            if !text.is_empty() {
+                out.push(json!({"kind": "assistant", "text": clip(text, 8000)}));
+            }
+            for c in m["tool_calls"].as_array().into_iter().flatten() {
+                out.push(json!({"kind": "tool", "name": c["name"], "call": c["id"],
+                                "args": clip(&c["arguments"].to_string(), 1200)}));
+            }
+        }
+        "tool" => out.push(json!({"kind": "tool_end", "call": m["tool_call_id"],
+                                  "ok": !text.starts_with("error"), "preview": clip(text, 2000)})),
+        _ => {}
+    }
+}
+
+/// A session file as conversation items, the last `limit` of them. Compaction shows as a marker; what came
+/// before it stays, because the file keeps it.
+pub fn transcript(p: &Path, limit: usize) -> Value {
+    let text = read(p);
+    let mut head = json!({});
+    let mut items: Vec<Value> = vec![];
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        match v["type"].as_str() {
+            Some("session") => head = v,
+            Some("message") => message_items(&v["message"], &mut items),
+            Some("compact") => items.push(json!({"kind": "info", "text": "Earlier conversation was compacted here."})),
+            Some("mode") => items.push(json!({"kind": "info", "text": format!("Mode: {}", v["mode"].as_str().unwrap_or("?"))})),
+            Some("totals") => {
+                let t = &v["totals"]["totals"];
+                items.push(json!({"kind": "stop", "reason": v["totals"]["stop"],
+                                  "turns": t["requests"], "prompt_tokens": t["prompt_tokens"],
+                                  "completion_tokens": t["completion_tokens"]}));
+            }
+            _ => {}
+        }
+    }
+    let total = items.len();
+    let skip = total.saturating_sub(limit.max(1));
+    let items: Vec<Value> = items
+        .into_iter()
+        .enumerate()
+        .skip(skip)
+        .map(|(i, mut v)| {
+            v["i"] = json!(i);
+            v
+        })
+        .collect();
+    let modified = mtime(p);
+    json!({"id": head["id"], "root": head["root"], "profile": head["profile"], "created": head["created"],
+           "modified": modified, "active": is_active(modified), "total": total, "items": items})
+}
+
+/// An agent's run log as the same kind of items: its task, each reply with the calls it made, and each tool
+/// result.
+pub fn agent_log(p: &Path, limit: usize) -> Value {
+    let mut items: Vec<Value> = vec![];
+    for v in tail_jsonl(p, limit.max(1)) {
+        let t = v["t"].clone();
+        let mut add = |mut item: Value| {
+            item["t"] = t.clone();
+            items.push(item);
+        };
+        let s = |k: &str| v[k].as_str().unwrap_or("").trim().to_owned();
+        match v["type"].as_str().unwrap_or("") {
+            "task" => add(json!({"kind": "user", "text": clip(&s("text"), 6000)})),
+            "steer" => add(json!({"kind": "user", "text": clip(&s("text"), 6000)})),
+            "request" => {
+                if !s("text").is_empty() {
+                    add(json!({"kind": "assistant", "text": clip(&s("text"), 8000)}));
+                }
+                for c in v["tool_calls"].as_array().into_iter().flatten() {
+                    add(json!({"kind": "tool", "name": c["name"], "call": c["id"],
+                               "args": clip(&c["arguments"].to_string(), 1200)}));
+                }
+            }
+            "tool" => add(
+                json!({"kind": "tool_end", "name": v["tool"], "summary": v["summary"],
+                                 "ok": v["ok"], "ms": v["ms"], "preview": clip(&s("output"), 2000)}),
+            ),
+            "nudge" => add(json!({"kind": "info", "text": clip(&s("text"), 400)})),
+            "compact" => {
+                add(json!({"kind": "info", "text": "Earlier conversation was compacted here."}))
+            }
+            "stop" => add(
+                json!({"kind": "stop", "reason": v["reason"], "turns": v["turns"],
+                                 "prompt_tokens": v["totals"]["prompt_tokens"],
+                                 "completion_tokens": v["totals"]["completion_tokens"]}),
+            ),
+            _ => {}
+        }
+    }
+    for (i, v) in items.iter_mut().enumerate() {
+        v["i"] = json!(i);
+    }
+    let modified = mtime(p);
+    json!({"modified": modified, "active": is_active(modified), "total": items.len(), "items": items})
 }
 
 const GPU_FIELDS: &str = "name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.sm,fan.speed";
@@ -549,10 +833,98 @@ mod tests {
         assert_eq!(t["messages"].as_array().unwrap().len(), 2);
         assert_eq!(
             t["agents"][0],
-            json!({"id": "lead", "sent": 1, "got": 1, "last": "do it"})
+            json!({"id": "lead", "sent": 1, "got": 1, "last": "do it", "modified": 0.0, "active": true})
         );
         assert_eq!(t["logs"], json!(["w1"]));
         assert_eq!(mailboxes(None, None, 6, 40)["teams"], json!([]));
+    }
+
+    #[test]
+    fn sessions_and_what_was_said() {
+        let d = tempfile::tempdir().unwrap();
+        let proj = d.path().join("sessions/D--Files-app");
+        std::fs::create_dir_all(proj.join("20261211-1-team")).unwrap();
+        std::fs::write(proj.join("20261211-1-team/mail.jsonl"), "").unwrap();
+        std::fs::write(
+            proj.join("20261211-1-team/w1.jsonl"),
+            [
+                json!({"t": 0.1, "type": "task", "text": "Fix the test"}),
+                json!({"t": 2.0, "type": "request", "turn": 1, "text": "Reading it.",
+                       "tool_calls": [{"id": "c1", "name": "read", "arguments": {"path": "a.rs"}}]}),
+                json!({"t": 2.1, "type": "tool", "tool": "read", "summary": "read a.rs", "ok": true, "ms": 3, "output": "fn a() {}"}),
+                json!({"t": 3.0, "type": "stop", "reason": "done", "turns": 1, "totals": {"prompt_tokens": 10}}),
+            ]
+            .map(|v| v.to_string())
+            .join("\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            proj.join("20261211-1.jsonl"),
+            [
+                json!({"type": "session", "id": "20261211-1", "root": "D:\\Files\\app", "profile": "local", "created": 1}),
+                json!({"type": "message", "message": {"role": "system", "content": "rules"}}),
+                json!({"type": "message", "message": {"role": "user", "content": "\nAdd a flag\nplease"}}),
+                json!({"type": "message", "message": {"role": "assistant", "content": "On it.", "reasoning": "think",
+                       "tool_calls": [{"id": "c1", "name": "edit", "arguments": {"path": "m.rs"}}]}}),
+                json!({"type": "message", "message": {"role": "tool", "tool_call_id": "c1", "content": "error: no such file"}}),
+                json!({"type": "compact", "messages": []}),
+                json!({"type": "message", "message": {"role": "assistant", "content": "Done."}}),
+            ]
+            .map(|v| v.to_string())
+            .join("\n"),
+        )
+        .unwrap();
+        let desk = Desk {
+            projects: vec![],
+            kc_home: Some(d.path().to_path_buf()),
+        };
+        let s = desk.sessions();
+        let p = &s["projects"][0];
+        assert_eq!(p["slug"], "D--Files-app");
+        assert_eq!(p["name"], "app");
+        assert_eq!(p["sessions"][0]["title"], "Add a flag");
+        assert_eq!(p["sessions"][0]["team"], "20261211-1-team");
+        assert_eq!(p["sessions"][0]["active"], true, "just written");
+
+        let t = desk.transcript("D--Files-app", "20261211-1", 100).unwrap();
+        let kinds: Vec<&str> = t["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "user",
+                "reasoning",
+                "assistant",
+                "tool",
+                "tool_end",
+                "info",
+                "assistant"
+            ]
+        );
+        assert_eq!(t["items"][4]["ok"], false);
+        assert_eq!(t["total"], 7);
+        let last = desk.transcript("D--Files-app", "20261211-1", 2).unwrap();
+        assert_eq!(
+            last["items"][0]["i"], 5,
+            "items keep their place in the whole"
+        );
+        assert!(desk.transcript("..", "20261211-1", 10).is_none());
+        assert!(desk.transcript("D--Files-app", "nope", 10).is_none());
+
+        let a = desk.agent_log("20261211-1-team", "w1", 100).unwrap();
+        let kinds: Vec<&str> = a["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["user", "assistant", "tool", "tool_end", "stop"]);
+        assert!(desk.agent_log("20261211-1-team", "mail", 10).is_none());
+        assert!(desk.agent_log("20261211-1-team", "../x", 10).is_none());
     }
 
     #[test]

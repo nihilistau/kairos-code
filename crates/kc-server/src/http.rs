@@ -9,9 +9,13 @@
 //! | GET | /tasks/{id}/events?since=&wait=&limit= | events after `since`, waiting up to `wait` s |
 //! | GET | /tasks/{id}/stream?since= | the same as SSE, until the task finishes |
 //! | POST | /tasks/{id}/answer | `{"question_id", "answer", "note"?}` |
+//! | POST | /tasks/{id}/tell | `{"text"}`: more for a running task; it reads it before its next step |
 //! | POST | /tasks/{id}/cancel | |
 //! | POST | /mcp | one MCP JSON-RPC message (streamable HTTP, JSON replies) |
 //! | GET | /v1/desk/plans, /v1/desk/mail, /v1/desk/gpu | what the Kairos room shows (see [`crate::desk`]) |
+//! | GET | /v1/desk/sessions | projects with sessions on disk, and their newest sessions |
+//! | GET | /v1/desk/sessions/{project}/{id}?limit= | one session's conversation as items |
+//! | GET | /v1/desk/teams/{team}/agents/{agent}?limit= | what one agent of a team has been doing |
 //! | any | /kairos/… | passed through to the Kairos gateway, when one is set |
 //! | GET | /room/… | the Kairos room (`ui/dist`), when it is built |
 //!
@@ -76,11 +80,15 @@ pub fn router_with(tasks: Arc<Tasks>, token: Option<String>, room: Room) -> Rout
         .route("/tasks/{id}/events", get(events))
         .route("/tasks/{id}/stream", get(stream))
         .route("/tasks/{id}/answer", post(answer))
+        .route("/tasks/{id}/tell", post(tell))
         .route("/tasks/{id}/cancel", post(cancel))
         .route("/mcp", post(mcp))
         .route("/v1/desk/plans", get(desk_plans))
         .route("/v1/desk/mail", get(desk_mail))
         .route("/v1/desk/gpu", get(desk_gpu))
+        .route("/v1/desk/sessions", get(desk_sessions))
+        .route("/v1/desk/sessions/{project}/{id}", get(desk_transcript))
+        .route("/v1/desk/teams/{team}/agents/{agent}", get(desk_agent))
         .route("/kairos", any(kairos))
         .route("/kairos/{*rest}", any(kairos))
         .layer(middleware::from_fn_with_state(app.clone(), auth))
@@ -243,6 +251,22 @@ async fn answer(
     }
 }
 
+#[derive(Deserialize)]
+struct TellBody {
+    text: String,
+}
+
+async fn tell(State(app): State<App>, Path(id): Path<String>, Json(b): Json<TellBody>) -> Response {
+    let t = match app.tasks.get(&id) {
+        Ok(t) => t,
+        Err(e) => return not_found(e),
+    };
+    match t.tell(&b.text) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, &e),
+    }
+}
+
 async fn cancel(State(app): State<App>, Path(id): Path<String>) -> Response {
     match app.tasks.get(&id) {
         Ok(t) => {
@@ -277,6 +301,46 @@ async fn desk_mail(State(app): State<App>) -> Json<Value> {
             .await
             .unwrap_or_default(),
     )
+}
+
+async fn desk_sessions(State(app): State<App>) -> Json<Value> {
+    let room = app.room.clone();
+    Json(
+        tokio::task::spawn_blocking(move || room.desk.sessions())
+            .await
+            .unwrap_or_default(),
+    )
+}
+
+#[derive(Deserialize)]
+struct LimitQuery {
+    limit: Option<usize>,
+}
+
+async fn desk_transcript(
+    State(app): State<App>,
+    Path((project, id)): Path<(String, String)>,
+    Query(q): Query<LimitQuery>,
+) -> Response {
+    let room = app.room.clone();
+    let limit = q.limit.unwrap_or(400).min(5000);
+    match tokio::task::spawn_blocking(move || room.desk.transcript(&project, &id, limit)).await {
+        Ok(Some(v)) => Json(v).into_response(),
+        _ => not_found("no such session".into()),
+    }
+}
+
+async fn desk_agent(
+    State(app): State<App>,
+    Path((team, agent)): Path<(String, String)>,
+    Query(q): Query<LimitQuery>,
+) -> Response {
+    let room = app.room.clone();
+    let limit = q.limit.unwrap_or(300).min(2000);
+    match tokio::task::spawn_blocking(move || room.desk.agent_log(&team, &agent, limit)).await {
+        Ok(Some(v)) => Json(v).into_response(),
+        _ => not_found("no such agent log".into()),
+    }
 }
 
 async fn desk_gpu() -> Json<Value> {
