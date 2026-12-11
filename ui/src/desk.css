@@ -84,7 +84,7 @@ code { font-family: var(--mono); font-size: .9em; color: var(--accent); }
 .gpup-name { font-family: var(--mono); font-size: .75em; color: var(--t2); }
 .gpup-big { display: grid; grid-template-columns: repeat(4, 1fr); gap: .45em; }
 .gpup-big div { display: flex; flex-direction: column; }
-.gpup-big b { font-size: 1.8em; font-weight: 300; line-height: 1.1; }
+.gpup-big b { white-space: nowrap; font-size: 1.8em; font-weight: 300; line-height: 1.1; }
 .gpup-big small { font-size: .4em; color: var(--t2); margin-left: 3px; }
 .gpup-big span { font-size: .7em; color: var(--t3); }
 .gpup-row { display: flex; align-items: center; gap: .65em; font-size: .7em; color: var(--t3); }
@@ -349,3 +349,6 @@ button.pill { cursor: pointer; } button.pill:hover { border-color: var(--line); 
 .flat-empty { margin: auto; display: flex; flex-direction: column; gap: .4em; text-align: center; }
 
 .no-motion *, .no-motion *::before, .no-motion *::after { animation: none !important; transition: none !important; }
+.seg, .topbar .pill, .topbar .menu, .topbar > button, .brand { flex: none; white-space: nowrap; }
+.seg button, .topbar .menu-btn { white-space: nowrap; }
+.topbar { overflow: visible; }
