@@ -1038,3 +1038,6 @@ Six small headless runs in a scratch project, build 9d25ffa, $0.0049 in all.
   output: the model filtered at the source.
 - The meter could not be seen in the logs: the line was added after the tool's log entry was written. A
   `meter` log event now records it. Whether it changes behaviour is for the team evals.
+- Merged on the live check alone (Knack, 2026-12-12). The team evals with and without `--meter` were prepared
+  on Beast but not run, so the second half of M12's done-when is open: the meter stays off by default and its
+  effect is unmeasured, as is the follow note's "one milestone per agent" change from M11.
