@@ -120,8 +120,9 @@ pub fn follow_note(plan: &Plan, root: &Path) -> String {
     format!(
         "A plan for this task has been written: {}/PLAN.md, with milestones {}. Read PLAN.md first and follow \
          it instead of planning again: do the milestones in order, one at a time, and run each one's \"Done \
-         when\" commands before moving on. When you delegate a milestone, the brief is the milestone file's \
-         text plus what the agent needs to know about the project so far. If a milestone turns out wrong, fix \
+         when\" commands before moving on. Delegate one milestone to one agent: don't give an agent several, and \
+         don't send the next until this one's commands pass. Each brief names the milestone file's path so \
+         the agent reads it, and adds what the agent needs to know about the project so far. If a milestone turns out wrong, fix \
          the plan file first, briefly, then carry on.",
         rel(&plan.dir),
         if list.is_empty() {
