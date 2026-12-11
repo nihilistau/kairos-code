@@ -56,6 +56,12 @@ pub struct Config {
     /// Writes outside this folder (relative to the project root) are refused: a team's orchestrator keeps
     /// to `.kc/` and sends code changes to workers. None: no limit beyond the permissions.
     pub writes_under: Option<std::path::PathBuf>,
+    /// What a refused write says, instead of the orchestrator's "delegate it" note.
+    pub writes_note: Option<String>,
+    /// Stop the run as stalled once this many points of repeated work have built up: a call that returned
+    /// what it returned before is 1, a pointed-out circle of calls is 3. 0 is off; teams turn it on for
+    /// subagents, whose orchestrator can change the approach.
+    pub stall_after: u32,
 }
 
 impl Config {
@@ -102,6 +108,8 @@ impl Default for Config {
             role_note: None,
             turn_nudge_at: 0.0,
             writes_under: None,
+            writes_note: None,
+            stall_after: 0,
         }
     }
 }
@@ -207,6 +215,8 @@ pub enum StopReason {
     /// The team's cloud spending cap was reached.
     SpendCap,
     ContextFull,
+    /// Going in circles: `Config::stall_after` points of repeated calls.
+    Stalled,
     Cancelled,
 }
 
@@ -304,6 +314,8 @@ pub struct Agent {
     calls_seen: std::collections::HashMap<String, (u32, u64)>,
     /// Hashes of the newest calls (name and arguments), for spotting a run going in a circle.
     recent_calls: Vec<u64>,
+    /// Points of repeated work so far (see `Config::stall_after`).
+    stall_points: u32,
 }
 
 /// Below this many free tokens the loop stops instead of sending another request.
@@ -442,6 +454,7 @@ impl Agent {
             last_task: String::new(),
             calls_seen: Default::default(),
             recent_calls: Vec::new(),
+            stall_points: 0,
         }
     }
 
@@ -563,6 +576,9 @@ impl Agent {
         let full = kc_tools::normalize(&root.join(&path));
         if full.starts_with(kc_tools::normalize(&root.join(dir))) {
             return None;
+        }
+        if let Some(n) = &self.cfg.writes_note {
+            return Some(n.clone());
         }
         Some(format!(
             "you write only under {}: give code changes to a worker with delegate (or send its work back              with notes) instead of making them yourself",
@@ -732,6 +748,11 @@ impl Agent {
             }
             if *turns >= self.cfg.max_turns {
                 break StopReason::MaxTurns;
+            }
+            if self.cfg.stall_after > 0 && self.stall_points >= self.cfg.stall_after {
+                self.log
+                    .write("stalled", json!({"points": self.stall_points}));
+                break StopReason::Stalled;
             }
             if self
                 .cfg
@@ -1273,6 +1294,7 @@ impl Agent {
             // start over, so the same circle is pointed out again only after two more rounds
             self.recent_calls.clear();
             self.totals.repeats += 1;
+            self.stall_points += 3;
             self.log.write("cycle", json!({"tool": name, "period": p}));
             return format!(
                 "{text}
@@ -1289,6 +1311,7 @@ impl Agent {
             return text;
         }
         self.totals.repeats += 1;
+        self.stall_points += 1;
         self.log.write(
             "repeat",
             json!({"tool": name, "args": args, "times": times}),

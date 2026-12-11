@@ -936,3 +936,20 @@
 - Next: the team track's long runs (workers that run to their turn cap); the remaining `docs/IDEAS.md` items
   (planner, phone control).
 
+## 2026-12-12 — Where T3's 9.5 hours went; T4
+
+- From the 12-11 15:04 run's logs: no delegate passed `max_turns` (all ten subagents had 80 turns; six used
+  them all). The orchestrator's plan asked for a fully iterative evaluator; w2 built a stack machine that
+  evaluated nothing (5209 s), w3 traced it without editing source (6480 s, 8 circle notes, 23 repeats), and
+  w4–w7 repaired one push-order bug through 131 edits (9784 s). About 21.5k of the 34.2k seconds went on that
+  one design. No test suite existed until w9; workers judged by reading a smoke script's output. The reviewer
+  took 8946 s on a suite that passed before and after, and edited `evaluator.py` three times.
+- The fast run (12-10 03:16, 6271 s) had three agents: w1 built everything with its own tests and ordinary
+  recursion per cell, a reviewer, and one fix-up worker.
+- T4 (`milestones/T-team.md`): subagents stopped as stalled at 8 points of repeated work, with a last report;
+  `wait` tells the orchestrator how to hand an unfinished piece on, and after two in a row to change the
+  approach; reviewers get 30 turns and write only under `.kc/`; the orchestrator's note asks for tests from
+  whoever builds a piece. Test: `stalled_workers_are_stopped_and_reviewers_do_not_write`.
+- Next: team runs with T4. Behaviour (requests, who stalls, score) can be checked on OpenRouter's
+  qwen4-35b-a3b with the GPU idle, then one run on the engine for wall time.
+

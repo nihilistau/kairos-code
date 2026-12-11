@@ -332,6 +332,13 @@ pub struct TeamArgs {
     /// Model requests per subagent.
     #[arg(long, default_value_t = 80)]
     pub worker_turns: u32,
+    /// Model requests per reviewer: a review reads and runs checks, it doesn't rebuild.
+    #[arg(long, default_value_t = kc_core::team::REVIEWER_TURNS)]
+    pub reviewer_turns: u32,
+    /// Stop a subagent that keeps repeating calls with the same results, after this many points (a repeated
+    /// result is 1, a circle of calls 3). 0 never stops one.
+    #[arg(long, default_value_t = kc_core::team::TEAM_STALL_AFTER)]
+    pub stall_after: u32,
     /// Wall-clock limit per subagent, in minutes.
     #[arg(long)]
     pub worker_minutes: Option<u64>,
@@ -443,9 +450,9 @@ impl TeamArgs {
         };
         let mut roles = std::collections::HashMap::new();
         roles.insert("worker".to_owned(), spec(worker)?);
-        if let Some(r) = &self.reviewer {
-            roles.insert("reviewer".to_owned(), spec(r)?);
-        }
+        let mut reviewer = spec(self.reviewer.as_deref().unwrap_or(worker))?;
+        reviewer.max_turns = self.reviewer_turns;
+        roles.insert("reviewer".to_owned(), reviewer);
         let tag = dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -465,6 +472,7 @@ impl TeamArgs {
             approver,
             instructions: agent.config().instructions.clone(),
             knowledge: agent.config().knowledge.clone(),
+            stall_after: self.stall_after,
             events,
             compact_at: agent.config().compact_at,
             tools: agent.extra_tools().to_vec(),
