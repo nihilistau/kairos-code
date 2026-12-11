@@ -76,6 +76,7 @@ A Cargo workspace. Suggested crates — rename or merge as the work shows:
 | M10 | Other harnesses as workers | A team hands work to Claude Code, Codex, opencode or pi as well as to kc agents |
 | M11 | Planner | `kc plan` writes milestone files for a goal; a cloud planner over local workers is measured |
 | M12 | Long jobs, whole output, a meter | Background shell jobs with a log, cut output saved whole, `--meter`; measured on a team eval |
+| M13 | Skills tuned from scored runs | A second benchmark, `kc eval --skill`, then small skill edits kept only when a held-out score improves |
 
 ### Engine track (parallel)
 

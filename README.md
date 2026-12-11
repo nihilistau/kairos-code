@@ -186,6 +186,10 @@ The benchmark ships inside kc: it's `eval/bench` in this repo. The agent builds 
 step needs Python 3 with pytest. `--arm staged` (the default) sends four prompts: plan, build, test, review.
 `--arm team --worker <profile>` runs it as an orchestrator with subagents.
 
+A second task, a double-entry ledger with 84 hidden tests, is in `eval/bench-ledger`:
+`kc eval --bench eval/bench-ledger --hidden-total 84`. `--skill FILE` puts one skill file into the run, so the
+same task can be scored with and without it.
+
 ## Layout
 
 | Crate | What's in it |

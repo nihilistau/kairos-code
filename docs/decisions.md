@@ -729,3 +729,19 @@ The turn nudge speaks once, at 75% of the turns. A meter on every turn might let
 might be noise that a small model starts answering. It goes on the end of the turn's last tool result, not
 in a message of its own, so the history stays tool-call/tool-result pairs and the prefix is untouched. It
 stays behind `--meter` until a team eval shows which way it goes.
+
+## 2026-12-12 — `kc eval --skill` installs the skill, it does not paste it into the prompt
+
+SkillOpt prepends the skill to the prompt. In kc a skill is a file the model chooses to load from a one-line
+index entry, so a tuned skill has to earn its load: a description that doesn't get it loaded is a failed
+skill, and the score should show that. `--skill` therefore copies the file into the run's `.kc/skills/` and
+adds only the index and the `skill` tool. Memory and notes stay off so the run differs from a plain one by
+the skill alone.
+
+## 2026-12-12 — The second benchmark is a ledger
+
+It had to be unlike the spreadsheet in what goes wrong: no expression parser or recalculation, but exact
+decimal arithmetic, line-numbered errors with fixed messages, text formats that must match to the character,
+and a CLI with exit codes. Same shape otherwise (pure Python, one package, hidden pytest file), so
+`kc eval --bench` runs it unchanged. Its reference implementation stays out of the repo, where an agent with
+file access to the checkout could read it.

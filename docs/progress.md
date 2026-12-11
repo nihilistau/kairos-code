@@ -1041,3 +1041,11 @@ Six small headless runs in a scratch project, build 9d25ffa, $0.0049 in all.
 - Merged on the live check alone (Knack, 2026-12-12). The team evals with and without `--meter` were prepared
   on Beast but not run, so the second half of M12's done-when is open: the meter stays off by default and its
   effect is unmeasured, as is the follow note's "one milestone per agent" change from M11.
+
+## 2026-12-12 — M13, first half: a second benchmark and `kc eval --skill`
+
+- `eval/bench-ledger` (spec and 84 hidden tests, counting parametrised cases). The tests pass against a
+  reference implementation written alongside (84 passed in 0.9 s), which is not in the repo.
+- `kc eval --skill FILE` (`knowledge::skills_only`, `Agent::cfg_knowledge`). Test:
+  `skills_only_is_the_index_and_the_tool`. fmt, clippy, tests pass.
+- Not yet: any model run on the ledger task, with or without a skill. `kc skill tune` is the second half.

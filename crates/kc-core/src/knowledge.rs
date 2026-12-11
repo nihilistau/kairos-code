@@ -118,6 +118,30 @@ impl Knowledge {
     }
 }
 
+/// The skills in one folder (`<dir>/<name>/SKILL.md`) and nothing else: the prompt section and the `skill`
+/// tool, without memory or notes. `kc eval --skill` uses it so a run differs from a plain one by the skill only.
+pub fn skills_only(dir: &Path) -> Option<(String, Arc<dyn Tool>)> {
+    let k = Knowledge {
+        skills: discover(&[(dir.to_path_buf(), "project")]),
+        ..Default::default()
+    };
+    if k.skills.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = k
+        .skills
+        .iter()
+        .map(|s| format!("- {}: {}", s.name, s.description))
+        .collect();
+    Some((
+        format!(
+            "Skills (call skill with the name to load one before doing work it covers):\n{}",
+            kc_tools::clip(&lines.join("\n"), MAX_SKILL_INDEX)
+        ),
+        Arc::new(SkillTool { skills: k.skills }),
+    ))
+}
+
 /// Where skills are looked for, first match of a name wins: the project's `.kc/skills/` and
 /// `.claude/skills/`, the user's `skills/`, then each folder in `$KC_SKILLS_DIRS` (a path list, so Kairos can
 /// point at its own).
@@ -589,6 +613,25 @@ mod tests {
     fn write(p: &Path, text: &str) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn skills_only_is_the_index_and_the_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(skills_only(dir.path()).is_none());
+        write(
+            &dir.path().join("py-cli/SKILL.md"),
+            "---\nname: py-cli\ndescription: Building a Python package with a CLI\n---\nRun the tests.\n",
+        );
+        let (section, tool) = skills_only(dir.path()).unwrap();
+        assert!(section.contains("- py-cli: Building a Python package with a CLI"));
+        assert!(!section.contains("Memory"));
+        assert_eq!(tool.name(), "skill");
+        let ctx = kc_tools::Ctx::new(dir.path());
+        let text = tool
+            .run(&serde_json::json!({"name": "py-cli"}), &ctx)
+            .unwrap();
+        assert!(text.contains("Run the tests."), "{text}");
     }
 
     #[test]

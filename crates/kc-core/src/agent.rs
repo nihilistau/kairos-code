@@ -587,6 +587,10 @@ impl Agent {
         self.steer.clone()
     }
 
+    pub fn cfg_knowledge(&mut self, section: Option<String>) {
+        self.cfg.knowledge = section;
+    }
+
     pub fn cfg_meter(&mut self, on: bool) {
         self.cfg.meter = on;
     }
