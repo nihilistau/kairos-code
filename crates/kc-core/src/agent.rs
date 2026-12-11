@@ -888,14 +888,18 @@ impl Agent {
                         .await
                 };
                 if self.cfg.meter && i == last {
-                    result.push('\n');
-                    result.push_str(&meter_line(
+                    let line = meter_line(
                         *turns,
                         self.cfg.max_turns,
                         self.next_prompt_estimate() + result.len() as u64 / 4,
                         self.cfg.context,
                         self.born.elapsed().as_secs(),
-                    ));
+                    );
+                    // The tool's own log entry was written before this line existed.
+                    self.log
+                        .write("meter", json!({"turn": *turns, "text": line}));
+                    result.push('\n');
+                    result.push_str(&line);
                 }
                 self.push(Message::tool_result(call.id, result));
             }
