@@ -1049,3 +1049,22 @@ Six small headless runs in a scratch project, build 9d25ffa, $0.0049 in all.
 - `kc eval --skill FILE` (`knowledge::skills_only`, `Agent::cfg_knowledge`). Test:
   `skills_only_is_the_index_and_the_tool`. fmt, clippy, tests pass.
 - Not yet: any model run on the ledger task, with or without a skill. `kc skill tune` is the second half.
+
+## 2026-12-12 — M13: the ledger task on the local engine, with and without a skill
+
+Two `kc eval --bench eval/bench-ledger --hidden-total 84 --arm single -P qwen4-35b-engine` runs on Beast,
+build c6e9fb6. These rows are the ledger task, not the spreadsheet; the arm column does not say so.
+
+| run | hidden | wall s | requests | generated | stop |
+|---|---|---|---|---|---|
+| plain (0923) | 84/84 | 1948 | 60 | 31,196 | MaxTurns |
+| `--skill spec-to-python` (0955) | 83/84 | 1356 | 39 | 21,947 | Done |
+
+- The skill was in the index (prefix 968 → 1036 tokens) and was never loaded: no `skill` call in the log, no
+  NOTES.md, tests written at turn 17 after the code. So the second run is a second plain run, and 84 against
+  83 is one run each. The index's heading now asks for the load before starting a task; not rerun.
+- The one failure: `t.postings` held `Posting` objects, not tuples. The spec said "list of (account: str,
+  amount: Decimal)"; it now says tuples.
+- The task is too easy to tune a skill for score: the local model passes all 84 on the single arm, as it
+  passes 74-75 of 75 on the spreadsheet. A skill could only show up in turns and time, where single runs
+  differ by tens of percent anyway. `kc skill tune` (the second half) is on hold for that reason.

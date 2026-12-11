@@ -18,6 +18,10 @@ use std::sync::Arc;
 
 /// Longest skill index in the system prompt (about 600 tokens).
 pub const MAX_SKILL_INDEX: usize = 1800;
+/// The line above the skill index. It asks for the load up front: with "load one before doing work it
+/// covers" the local model built a whole task without calling `skill` once.
+pub const SKILL_INDEX_HEAD: &str = "Skills. Before you start a task, call skill with the name of each one below whose description fits \
+     the task, and follow what it says:";
 /// Longest `MEMORY.md` taken into the system prompt, per folder (about 800 tokens).
 pub const MAX_MEMORY_INDEX: usize = 2400;
 /// Longest skill description kept for the index.
@@ -72,7 +76,7 @@ impl Knowledge {
                 .map(|s| format!("- {}: {}", s.name, s.description))
                 .collect();
             parts.push(format!(
-                "Skills (call skill with the name to load one before doing work it covers):\n{}",
+                "{SKILL_INDEX_HEAD}\n{}",
                 kc_tools::clip(&lines.join("\n"), MAX_SKILL_INDEX)
             ));
         }
@@ -135,7 +139,7 @@ pub fn skills_only(dir: &Path) -> Option<(String, Arc<dyn Tool>)> {
         .collect();
     Some((
         format!(
-            "Skills (call skill with the name to load one before doing work it covers):\n{}",
+            "{SKILL_INDEX_HEAD}\n{}",
             kc_tools::clip(&lines.join("\n"), MAX_SKILL_INDEX)
         ),
         Arc::new(SkillTool { skills: k.skills }),
@@ -718,7 +722,7 @@ mod tests {
         write(&user.join("memory/MEMORY.md"), "  \n");
         let k = Knowledge::load(&root, Some(&user));
         let p = k.prompt().unwrap();
-        assert!(p.starts_with("Skills (call skill"), "{p}");
+        assert!(p.starts_with(SKILL_INDEX_HEAD), "{p}");
         assert!(p.contains("- release: Cut a release"));
         assert!(p.contains("Memory (project, from "));
         assert!(p.contains("- build.md: how to build"));

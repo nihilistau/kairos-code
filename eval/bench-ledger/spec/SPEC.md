@@ -16,7 +16,7 @@ j.transactions                     # list of transactions, sorted by date
 t = j.transactions[0]
 t.date                             # datetime.date
 t.payee                            # str
-t.postings                         # list of (account: str, amount: Decimal), in file order
+t.postings                         # list of (account, amount) tuples: (str, Decimal), in file order
 j.accounts()                       # sorted list of account names that have postings
 j.balance("Assets")                # Decimal
 j.balance("Assets", until="2024-01-31")
