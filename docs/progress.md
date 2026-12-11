@@ -893,3 +893,26 @@
   to the extensionless script beside `pi.cmd`, which Windows can't start: lookup now tries `PATHEXT` first.
   The Claude Code worker run waits for its login on Beast.
 
+## 2026-12-11 — T3 done: three team runs with the orchestrator kept to `.kc/`
+
+- Third run (12-11 15:04, slot folder in place): **74/75** (edge cases 69/74), ended `Done`. The one failure is
+  `test_name_errors` (an IndexError). The orchestrator made no edits outside `.kc/`; a write to `PLAN.md` and an
+  edit to `sheet/evaluator.py` were refused, and it kept its plan in `.kc/`.
+
+  | Run | Score | Edge | Wall | Requests | Generated | Orchestrator's own code edits |
+  |---|---|---|---|---|---|---|
+  | engine team, no T1 (12-09 16:44) | 70/75 | 64/74 | 15854 s | 563 | 215k | 0 |
+  | T1 (12-09 21:37) | 74/75 | 70/74 | 5445 s | 222 | 87k | 23 |
+  | T1+T2 (12-09 23:13) | 21/75 | 26/74 | 7758 s | 142 | 125k | 27 |
+  | T3 (12-10 03:16) | 75/75 | 73/74 | 6271 s | 230 | 99k | 0 |
+  | T3 (12-10 05:01) | 75/75 | 68/74 | 15652 s | 499 | 233k | 0 |
+  | T3 (12-11 15:04) | 74/75 | 69/74 | 34210 s | 679 | 531k | 0 |
+
+- The score is steady now (75, 75, 74 against 70, 74, 21): T3's done-when is met. The cost is not: wall time
+  ranges from 1.7 to 9.5 hours. In the long run ten subagents were used and six of them (w2–w7) ran to their
+  80-turn cap one after another; 97% of prompt tokens were cached (prefill 4539 s) and parking worked (10
+  saves, 10 restores, about 0.4 s each), so the time is decode: 28592 s for 531k tokens.
+- Next for the team track: workers that run to the cap. The orchestrator sends a failing piece to a fresh
+  80-turn worker each time; a smaller default budget for fix-up briefs, or a handover that the next worker
+  starts from, would cut the long runs.
+

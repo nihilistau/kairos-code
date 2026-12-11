@@ -45,3 +45,7 @@ the work.
 
 Done when: a loop test shows writes outside the folder refused (including a `..` escape) and writes
 inside allowed; three team runs on the engine are recorded against the earlier three (70, 74, 21).
+
+Done 2026-12-11: three runs scored 75, 75 and 74 with no orchestrator edits outside `.kc/`
+(`docs/progress.md`). Wall time still swings from 1.7 to 9.5 hours, from workers running to their turn cap.
+
