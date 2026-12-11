@@ -101,7 +101,8 @@ fn type_line(app: &mut App, s: &str) {
     key(app, KeyCode::Enter);
 }
 
-/// Handles messages until `done` holds.
+/// Handles messages until `done` holds. The wait is long because a first PowerShell start on a busy CI
+/// runner has taken over 10 seconds.
 async fn pump(app: &mut App, rx: &mut mpsc::UnboundedReceiver<Msg>, done: impl Fn(&App) -> bool) {
     while !done(app) {
         let m = tokio::time::timeout(Duration::from_secs(10), rx.recv())
