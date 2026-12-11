@@ -236,6 +236,16 @@ pub async fn run(a: RunArgs) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let mut printer = Printer::new(a.show_reasoning);
+    if let Some(planner) = &a.team.planner {
+        let (note, used, name) =
+            crate::plan::first(&root, &a.model, planner, &tasks[0], &mut printer, &cancel).await?;
+        println!();
+        eprintln!("planner ({name}): {}", summary(StopReason::Done, &used));
+        if let Some(note) = note {
+            tasks[0] = format!("{note}\n\n{}", tasks[0]);
+        }
+        agent.totals.add(&used);
+    }
     let n = tasks.len();
     for (i, task) in tasks.iter().enumerate() {
         if n > 1 {

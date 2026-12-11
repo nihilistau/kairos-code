@@ -844,3 +844,53 @@ async fn skills_memory_and_notes_through_the_loop() {
     assert!(results[3].contains("plan mode"), "{results:?}");
     assert!(!root.join("x.txt").exists());
 }
+
+/// The planner writes its plan folder and nothing else, and the plan it leaves is read back in order.
+#[tokio::test]
+async fn planner_writes_only_its_plan_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let (url, seen) = serve(vec![
+        tool_call(
+            "write",
+            json!({"path": "src/main.py", "content": "print(1)\n"}),
+            900,
+            0,
+        ),
+        tool_call(
+            "write",
+            json!({"path": ".kc/plan/PLAN.md", "content": "# Plan\n"}),
+            950,
+            900,
+        ),
+        tool_call(
+            "write",
+            json!({"path": ".kc/plan/milestones/M1-core.md", "content": "## Scope\n"}),
+            1000,
+            950,
+        ),
+        answer("Planned: one milestone.", 1050, 1000),
+    ])
+    .await;
+    let mut a = agent(url, &root, Mode::AcceptEdits, &[], RunLog::none());
+    a.cfg_writes_under(Some(kc_core::planner::PLAN_DIR.into()));
+    a.config_mut().writes_note = Some("you are planning, not building".into());
+    let stop = a
+        .run("Plan a calculator.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::Done);
+    assert!(!root.join("src/main.py").exists());
+    let seen = seen.lock().unwrap();
+    let refused = seen[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        refused.contains("you are planning, not building"),
+        "{refused}"
+    );
+    let plan = kc_core::planner::read(&root.join(kc_core::planner::PLAN_DIR)).unwrap();
+    assert_eq!(plan.milestones.len(), 1);
+    assert!(kc_core::planner::follow_note(&plan, &root).contains(".kc/plan/milestones/M1-core.md"));
+}

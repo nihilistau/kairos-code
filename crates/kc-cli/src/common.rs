@@ -332,6 +332,10 @@ pub struct TeamArgs {
     /// Profile (or `harness:<name>`) for reviewer subagents (default: the worker's).
     #[arg(long)]
     pub reviewer: Option<String>,
+    /// Profile that plans the task first (`kc run`, `kc eval`): the planner writes .kc/plan/, and the agent
+    /// doing the work follows it. Works with or without --worker.
+    #[arg(long)]
+    pub planner: Option<String>,
     /// Model requests per subagent.
     #[arg(long, default_value_t = 80)]
     pub worker_turns: u32,

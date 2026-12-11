@@ -5,6 +5,7 @@ pub mod harness;
 pub mod instructions;
 pub mod knowledge;
 pub mod permissions;
+pub mod planner;
 pub mod runlog;
 pub mod session;
 pub mod slots;

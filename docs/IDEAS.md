@@ -17,6 +17,8 @@ core milestones. Some may move into the plan earlier. Add to this file freely.
   (Tauri or WebView2) so it runs as an app.
 
 ## Planner / plan-creation system
+- First cut in M11 (`milestones/M11-planner.md`): `kc plan` and `--planner`. Next: living plans, and routing
+  each milestone to the model or harness the plan names.
 - A dedicated planner that writes plans in the shape that works best for this setup: milestone files with
   goals and "done when" checks, continuity links, loose on the how. The format proven on asm, Avatar3 and
   Kairos Code itself.

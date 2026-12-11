@@ -74,6 +74,8 @@ A Cargo workspace. Suggested crates — rename or merge as the work shows:
 | M8 | Polish | Packaging, docs, eval dashboard, the harness used to work on itself |
 | M9 | Skills, memory, notes | Skills load when relevant; a fact saved in one session is used in the next; a notebook shared with the user |
 | M10 | Other harnesses as workers | A team hands work to Claude Code, Codex, opencode or pi as well as to kc agents |
+| M11 | Planner | `kc plan` writes milestone files for a goal; a cloud planner over local workers is measured |
+| M12 | Long jobs, whole output, a meter | Background shell jobs with a log, cut output saved whole, `--meter`; measured on a team eval |
 
 ### Engine track (parallel)
 

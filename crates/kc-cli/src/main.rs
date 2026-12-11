@@ -3,6 +3,7 @@ mod common;
 mod dashboard;
 mod eval;
 mod know;
+mod plan;
 mod run;
 mod serve;
 mod tui;
@@ -30,6 +31,8 @@ struct Cli {
 enum Cmd {
     /// Ask a model one question and stream the answer, with a stats footer.
     Ask(AskArgs),
+    /// Have the planner write a plan for a goal: PLAN.md and a file per milestone, in .kc/plan/.
+    Plan(plan::PlanArgs),
     /// Run the agent on a task, headless.
     Run(run::RunArgs),
     /// Run the benchmark (built in, or --bench) and record the score.
@@ -133,6 +136,7 @@ fn main() -> ExitCode {
         Some(Cmd::Notes(a)) => know::notes(a),
         Some(Cmd::Ask(a)) => rt.block_on(ask(a)),
         Some(Cmd::Run(a)) => rt.block_on(run::run(a)),
+        Some(Cmd::Plan(a)) => rt.block_on(plan::plan(a)),
         Some(Cmd::Eval(a)) => rt.block_on(eval::eval(a)),
         Some(Cmd::Mcp(a)) => rt.block_on(serve::mcp(a)),
         Some(Cmd::Serve(a)) => rt.block_on(serve::serve(a)),
