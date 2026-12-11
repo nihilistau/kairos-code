@@ -53,6 +53,9 @@ pub struct Config {
     /// After this fraction of `max_turns`, tell the agent once how many turns are left. 0 is off; teams
     /// turn it on, solo runs leave it off.
     pub turn_nudge_at: f32,
+    /// End each turn's last tool result with one line: the turn and its limit, how full the context is, the
+    /// time so far. Appended, so the cached prefix is untouched.
+    pub meter: bool,
     /// Writes outside this folder (relative to the project root) are refused: a team's orchestrator keeps
     /// to `.kc/` and sends code changes to workers. None: no limit beyond the permissions.
     pub writes_under: Option<std::path::PathBuf>,
@@ -107,6 +110,7 @@ impl Default for Config {
             knowledge: None,
             role_note: None,
             turn_nudge_at: 0.0,
+            meter: false,
             writes_under: None,
             writes_note: None,
             stall_after: 0,
@@ -316,6 +320,8 @@ pub struct Agent {
     timed_out: std::collections::HashMap<String, u32>,
     /// Hashes of the newest calls (name and arguments), for spotting a run going in a circle.
     recent_calls: Vec<u64>,
+    /// When this agent was made, for the meter.
+    born: Instant,
     /// Points of repeated work so far (see `Config::stall_after`).
     stall_points: u32,
 }
@@ -339,6 +345,21 @@ pub fn turn_nudge(left: u32, max_turns: u32) -> String {
     format!(
         "{left} of your {max_turns} turns are left. Finish what the task asks: run its check, fix what fails, then          stop and give your final answer. Don't start work the task didn't ask for."
     )
+}
+
+/// The line that ends a turn when `Config::meter` is on.
+pub fn meter_line(turn: u32, max_turns: u32, used: u64, context: u32, secs: u64) -> String {
+    let pct = if context == 0 {
+        0
+    } else {
+        (used * 100 / u64::from(context)).min(100)
+    };
+    let time = if secs >= 60 {
+        format!("{}m{:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{secs}s")
+    };
+    format!("[turn {turn} of {max_turns} | context {pct}% full | {time} so far]")
 }
 
 /// The longest circle of calls the agent is told about.
@@ -466,6 +487,7 @@ impl Agent {
             calls_seen: Default::default(),
             timed_out: Default::default(),
             recent_calls: Vec::new(),
+            born: Instant::now(),
             stall_points: 0,
         }
     }
@@ -563,6 +585,10 @@ impl Agent {
     /// Messages pushed here while the agent works are added as user turns before its next request.
     pub fn steering(&self) -> Arc<Mutex<Vec<String>>> {
         self.steer.clone()
+    }
+
+    pub fn cfg_meter(&mut self, on: bool) {
+        self.cfg.meter = on;
     }
 
     pub fn cfg_max_turns(&mut self, n: u32) {
@@ -853,13 +879,24 @@ impl Agent {
                 }
                 break StopReason::Done;
             }
-            for call in calls {
-                let result = if cancel.is_cancelled() {
+            let last = calls.len().saturating_sub(1);
+            for (i, call) in calls.into_iter().enumerate() {
+                let mut result = if cancel.is_cancelled() {
                     "cancelled: the user interrupted before this call ran".to_owned()
                 } else {
                     self.call_tool(&call.name, &call.arguments, on, cancel)
                         .await
                 };
+                if self.cfg.meter && i == last {
+                    result.push('\n');
+                    result.push_str(&meter_line(
+                        *turns,
+                        self.cfg.max_turns,
+                        self.next_prompt_estimate() + result.len() as u64 / 4,
+                        self.cfg.context,
+                        self.born.elapsed().as_secs(),
+                    ));
+                }
                 self.push(Message::tool_result(call.id, result));
             }
             if nudge_turn(self.cfg.max_turns, self.cfg.turn_nudge_at) == Some(*turns) {
@@ -1280,7 +1317,13 @@ impl Agent {
             ok,
             preview: kc_tools::clip(&text, 2000),
         });
-        if ok && text.trim_end().ends_with("timeout]") && text.contains("[killed after ") {
+        if ok
+            && text
+                .trim_end()
+                .rsplit('\n')
+                .next()
+                .is_some_and(|l| l.starts_with("[killed after "))
+        {
             let n = self.timed_out.entry(slow_key).or_insert(0);
             *n += 1;
             if *n >= 2 {
@@ -1399,7 +1442,17 @@ pub fn summarize(name: &str, args: &Value) -> String {
         "read" | "write" | "edit" => s("path").to_owned(),
         "glob" => s("pattern").to_owned(),
         "grep" => format!("{} {}", s("pattern"), s("path")),
+        "shell" if args.get("background").and_then(Value::as_bool) == Some(true) => {
+            format!("(background) {}", s("command"))
+        }
         "shell" => s("command").to_owned(),
+        "job" => match args.get("id") {
+            Some(id) if args.get("stop").and_then(Value::as_bool) == Some(true) => {
+                format!("stop {id}")
+            }
+            Some(id) => format!("{id}"),
+            None => "list".to_owned(),
+        },
         "todo" => format!(
             "{} items",
             args.get("todos")
@@ -1437,6 +1490,18 @@ mod tests {
         assert_eq!(nudge_turn(3, 0.75), None);
         assert_eq!(nudge_turn(80, 0.0), None);
         assert_eq!(nudge_turn(80, 1.0), None);
+    }
+
+    #[test]
+    fn meter_line_reads() {
+        assert_eq!(
+            meter_line(12, 80, 8000, 32000, 754),
+            "[turn 12 of 80 | context 25% full | 12m34s so far]"
+        );
+        assert_eq!(
+            meter_line(1, 10, 5, 0, 9),
+            "[turn 1 of 10 | context 0% full | 9s so far]"
+        );
     }
 
     #[test]

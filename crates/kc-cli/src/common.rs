@@ -141,6 +141,9 @@ pub struct ModelArgs {
     /// Compact the conversation when the prompt passes this fraction of the context (0 = never).
     #[arg(long)]
     pub compact_at: Option<f32>,
+    /// End each turn with a line giving the turn and its limit, how full the context is and the time so far.
+    #[arg(long)]
+    pub meter: bool,
 }
 
 impl ModelArgs {
@@ -475,6 +478,7 @@ impl TeamArgs {
             stall_after: self.stall_after,
             events,
             compact_at: agent.config().compact_at,
+            meter: agent.config().meter,
             tools: agent.extra_tools().to_vec(),
         })?;
         agent.id = "orchestrator".into();

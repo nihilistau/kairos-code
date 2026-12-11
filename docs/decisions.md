@@ -693,3 +693,27 @@ waits took 25 minutes. So timeouts are counted per command with `timeout_s` left
 note and 3 stall points, and a third attempt is refused without running, for every agent and not only team
 workers, because a wait of up to 30 minutes for a known answer is never what the user wants. A command that
 is slow for a reason that changes (a server starting) can still be run with different arguments.
+
+## 2026-12-12 — Background jobs are a flag on `shell` and one small tool
+
+A long command inside one call forces a guess at the timeout: too short loses the work, too long holds the
+agent (and on the 2060, the GPU) idle. Freehand tells the model to use `nohup … &` and read the log, which
+needs bash habits the local Qwen doesn't have on PowerShell, and leaves processes behind. So kc starts the
+job itself (`background: true`), owns the process, and kills it when the agent ends; `job` reads the log's
+end, waits a bounded time or stops it. The log is an ordinary file under `.kc/jobs/`, so grep and read work
+on it. One more tool adds its description to every prompt; a `job` action on `shell` would have saved those but made
+`command` optional, which small models get wrong.
+
+## 2026-12-12 — Cut output is saved whole, named by its content
+
+`clip` kept the head and tail and threw the middle away, so a model that needed the middle ran the command
+again. The whole output now goes to `.kc/out/<hash>.txt` and the cut names it. Naming by content hash keeps
+the tool result identical when the output is identical, which the repeat check compares, and stops a loop
+from filling the folder.
+
+## 2026-12-12 — The meter is appended to a tool result and off by default
+
+The turn nudge speaks once, at 75% of the turns. A meter on every turn might let a worker pace itself, or it
+might be noise that a small model starts answering. It goes on the end of the turn's last tool result, not
+in a message of its own, so the history stays tool-call/tool-result pairs and the prefix is untouched. It
+stays behind `--meter` until a team eval shows which way it goes.

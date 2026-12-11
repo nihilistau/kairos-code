@@ -5,6 +5,7 @@
 
 mod fetch;
 mod fs;
+pub mod jobs;
 mod search;
 mod shell;
 mod todo;
@@ -45,6 +46,8 @@ pub struct Ctx {
     pub todos: Arc<Mutex<Vec<todo::Item>>>,
     /// What a tool asked another model for (`image_look`, `desktop_look`, a render's `question`).
     pub side: Arc<SideUsage>,
+    /// Background commands this agent started (`shell` with `background`), stopped when it goes away.
+    pub jobs: Arc<jobs::Jobs>,
 }
 
 /// Requests a tool made to a model of its own, which the agent's own request accounting never sees:
@@ -88,6 +91,7 @@ impl Ctx {
             default_timeout: Duration::from_secs(120),
             todos: Arc::default(),
             side: Arc::default(),
+            jobs: Arc::default(),
         }
     }
 
@@ -149,6 +153,7 @@ pub fn builtin() -> Vec<Box<dyn Tool>> {
         Box::new(search::Glob),
         Box::new(search::Grep),
         Box::new(shell::Shell),
+        Box::new(jobs::JobTool),
         Box::new(fetch::Fetch),
         Box::new(todo::Todo),
     ]

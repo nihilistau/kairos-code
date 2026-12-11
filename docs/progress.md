@@ -979,3 +979,11 @@ note, which no flag turns off.
 - 0144's six hidden failures: `1000.0` for `1000`, a `#NAME?` case, three `#REF!` cases (A0, A10000, AAA1) and
   `1e+20` printed in full.
 - Next: team runs with the timeout fix; the planner (M11) with and without `--planner`.
+
+## 2026-12-12 — M12: long jobs, whole output, a meter (in progress)
+
+- `shell` `background: true` and the `job` tool (`kc-tools/src/jobs.rs`), cut output saved under `.kc/out/`,
+  `--meter` (`Config::meter`, passed on to subagents). Rule name `Job`.
+- Checked: unit tests for jobs (start, wait, stop, list, killed with the agent), the saved output, the meter
+  line; a loop test that the meter leaves earlier messages unchanged. fmt, clippy, tests pass.
+- Next: team evals with and without `--meter`; a live check that a model uses `background` for a long command.
