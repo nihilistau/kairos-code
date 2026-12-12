@@ -18,6 +18,9 @@ use std::sync::Arc;
 
 /// Longest skill index in the system prompt (about 600 tokens).
 pub const MAX_SKILL_INDEX: usize = 1800;
+/// The line above the skill index.
+pub const SKILL_INDEX_HEAD: &str =
+    "Skills (call skill with the name to load one before doing work it covers):";
 /// Longest `MEMORY.md` taken into the system prompt, per folder (about 800 tokens).
 pub const MAX_MEMORY_INDEX: usize = 2400;
 /// Longest skill description kept for the index.
@@ -72,7 +75,7 @@ impl Knowledge {
                 .map(|s| format!("- {}: {}", s.name, s.description))
                 .collect();
             parts.push(format!(
-                "Skills (call skill with the name to load one before doing work it covers):\n{}",
+                "{SKILL_INDEX_HEAD}\n{}",
                 kc_tools::clip(&lines.join("\n"), MAX_SKILL_INDEX)
             ));
         }
@@ -116,6 +119,30 @@ impl Knowledge {
         }
         v
     }
+}
+
+/// The skills in one folder (`<dir>/<name>/SKILL.md`) and nothing else: the prompt section and the `skill`
+/// tool, without memory or notes. `kc eval --skill` uses it so a run differs from a plain one by the skill only.
+pub fn skills_only(dir: &Path) -> Option<(String, Arc<dyn Tool>)> {
+    let k = Knowledge {
+        skills: discover(&[(dir.to_path_buf(), "project")]),
+        ..Default::default()
+    };
+    if k.skills.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = k
+        .skills
+        .iter()
+        .map(|s| format!("- {}: {}", s.name, s.description))
+        .collect();
+    Some((
+        format!(
+            "{SKILL_INDEX_HEAD}\n{}",
+            kc_tools::clip(&lines.join("\n"), MAX_SKILL_INDEX)
+        ),
+        Arc::new(SkillTool { skills: k.skills }),
+    ))
 }
 
 /// Where skills are looked for, first match of a name wins: the project's `.kc/skills/` and
@@ -592,6 +619,25 @@ mod tests {
     }
 
     #[test]
+    fn skills_only_is_the_index_and_the_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(skills_only(dir.path()).is_none());
+        write(
+            &dir.path().join("py-cli/SKILL.md"),
+            "---\nname: py-cli\ndescription: Building a Python package with a CLI\n---\nRun the tests.\n",
+        );
+        let (section, tool) = skills_only(dir.path()).unwrap();
+        assert!(section.contains("- py-cli: Building a Python package with a CLI"));
+        assert!(!section.contains("Memory"));
+        assert_eq!(tool.name(), "skill");
+        let ctx = kc_tools::Ctx::new(dir.path());
+        let text = tool
+            .run(&serde_json::json!({"name": "py-cli"}), &ctx)
+            .unwrap();
+        assert!(text.contains("Run the tests."), "{text}");
+    }
+
+    #[test]
     fn front_matter_pairs_and_body() {
         let (f, b) = front_matter(
             "---\nname: pdf\ndescription: \"Read PDFs: text, tables\"\nmeta:\n  x: 1\n---\n# PDF\nbody\n",
@@ -675,7 +721,7 @@ mod tests {
         write(&user.join("memory/MEMORY.md"), "  \n");
         let k = Knowledge::load(&root, Some(&user));
         let p = k.prompt().unwrap();
-        assert!(p.starts_with("Skills (call skill"), "{p}");
+        assert!(p.starts_with(SKILL_INDEX_HEAD), "{p}");
         assert!(p.contains("- release: Cut a release"));
         assert!(p.contains("Memory (project, from "));
         assert!(p.contains("- build.md: how to build"));

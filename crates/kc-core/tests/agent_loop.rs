@@ -532,6 +532,22 @@ async fn a_repeated_call_with_the_same_result_is_pointed_out() {
 }
 
 #[tokio::test]
+async fn knowledge_set_after_the_agent_is_made_reaches_the_system_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, seen) = serve(vec![answer("Done.", 950, 900)]).await;
+    let mut a = agent(url, dir.path(), Mode::Default, &[], RunLog::none());
+    a.cfg_knowledge(Some(
+        "Skills. Before you start:\n- py: Python builds".into(),
+    ));
+    a.run("Go.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    let system = seen[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("- py: Python builds"), "{system}");
+}
+
+#[tokio::test]
 async fn the_meter_ends_each_turn_and_leaves_the_prefix_alone() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();

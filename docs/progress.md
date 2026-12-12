@@ -1042,6 +1042,118 @@ Six small headless runs in a scratch project, build 9d25ffa, $0.0049 in all.
   on Beast but not run, so the second half of M12's done-when is open: the meter stays off by default and its
   effect is unmeasured, as is the follow note's "one milestone per agent" change from M11.
 
+## 2026-12-12 — M13, first half: a second benchmark and `kc eval --skill`
+
+- `eval/bench-ledger` (spec and 84 hidden tests, counting parametrised cases). The tests pass against a
+  reference implementation written alongside (84 passed in 0.9 s), which is not in the repo.
+- `kc eval --skill FILE` (`knowledge::skills_only`, `Agent::cfg_knowledge`). Test:
+  `skills_only_is_the_index_and_the_tool`. fmt, clippy, tests pass.
+- Not yet: any model run on the ledger task, with or without a skill. `kc skill tune` is the second half.
+
+## 2026-12-12 — M13: the ledger task on the local engine, with and without a skill
+
+Two `kc eval --bench eval/bench-ledger --hidden-total 84 --arm single -P qwen4-35b-engine` runs on Beast,
+build c6e9fb6. These rows are the ledger task, not the spreadsheet; the arm column does not say so.
+
+| run | hidden | wall s | requests | generated | stop |
+|---|---|---|---|---|---|
+| plain (0923) | 84/84 | 1948 | 60 | 31,196 | MaxTurns |
+| `--skill spec-to-python` (0955) | 83/84 | 1356 | 39 | 21,947 | Done |
+
+- The skill was never loaded: no `skill` call in the log, no NOTES.md, tests written at turn 17 after the
+  code. So the second run is a second plain run, and 84 against 83 is one run each. (Corrected later the
+  same day: this was a bug in `--skill`, not the model. See the `kc tune` entry below.)
+- The one failure: `t.postings` held `Posting` objects, not tuples. The spec said "list of (account: str,
+  amount: Decimal)"; it now says tuples.
+- The task is too easy to tune a skill for score: the local model passes all 84 on the single arm, as it
+  passes 74-75 of 75 on the spreadsheet. A skill could only show up in turns and time, where single runs
+  differ by tens of percent anyway. `kc skill tune` (the second half) is on hold for that reason.
+
+## 2026-12-12 — M13, second half: `kc tune`
+
+- `kc tune` (`crates/kc-cli/src/tune.rs`): baseline runs, then per round one edit from the editor, runs of
+  both tasks, keep or reject; writes `skill-N.md`, `tune.jsonl` and `SKILL.tuned.md` under `--out`.
+- Checked: 5 unit tests (parsing an edit out of an answer, applying edits and refusing ones that touch the
+  name or hit several lines, the keep rule, reading a results row and a log digest, the editor prompt).
+  fmt, clippy, tests pass. The loop itself has not run against a model.
+
+## 2026-12-12 — First `kc tune` run: killed, and it showed `--skill` never reached the prompt
+
+`kc tune … -P qwen4-35b-engine --rounds 1 --runs 2` on Beast (build 722a1b2). The Claude app updated at
+13:09 and killed it after 5 of 8 runs, before the edit's held-out runs.
+
+| run | task | hidden | requests | generated | wall s |
+|---|---|---|---|---|---|
+| r0-train-1 | spreadsheet | 69/75 | 60 (MaxTurns) | 26,714 | 1506 |
+| r0-train-2 | spreadsheet | 68/75 | 60 (MaxTurns) | 28,030 | 1598 |
+| r0-hold-1 | ledger | 84/84 | 25 | 16,779 | 976 |
+| r0-hold-2 | ledger | 84/84 | 60 (MaxTurns) | 20,387 | 1314 |
+| r1-train-1 | spreadsheet | 62/75 | 60 (MaxTurns) | 28,015 | 1567 |
+
+- No run loaded the skill, and the editor's one edit (a wider description) changed nothing. The cause was
+  mine: `kc eval --skill` set the knowledge section after the agent was built, and the system prompt is
+  built in `Agent::new`, so the skill index never reached the model. It had a `skill` tool and nothing
+  saying which skills exist (the 68-token prefix growth was the tool alone). `cfg_knowledge` now rebuilds
+  the system prompt; test `knowledge_set_after_the_agent_is_made_reaches_the_system_prompt`.
+- So every "with skill" run so far (the 0955 ledger run and these five) is a run without a skill, and the
+  skill index heading I had changed on the strength of the 0955 run is back to its M9 wording.
+- What the runs do show: on the single arm with 60 turns the local model scores 62-69 of 75 on the
+  spreadsheet and always runs out of turns, and 84 of 84 on the ledger. The spreadsheet has room on score
+  after all at this budget.
+- `kc tune` now carries on in the same `--out` folder: runs with a results row are not run again, a folder
+  without one is cleared, and a saved edit (`edit-N.json`) is reused.
+- Not yet: any run where the skill is really offered.
+
+## 2026-12-12 — Second `kc tune` run: the skill is loaded; the editor's edit could not be applied
+
+`kc tune … -P qwen4-35b-engine --rounds 1 --runs 2` on Beast, build 3e55ec9, 2 h 15 min, local engine.
+
+| run | task | hidden | requests | generated | wall s | skill loaded |
+|---|---|---|---|---|---|---|
+| r0-train-1 | spreadsheet | 72/75 | 60 (MaxTurns) | 29,857 | 1743 | call 1 |
+| r0-train-2 | spreadsheet | 75/75 | 60 (MaxTurns) | 46,081 | 2694 | call 1 |
+| r0-hold-1 | ledger | 76/84 | 60 (MaxTurns) | 26,547 | 1653 | call 2 |
+| r0-hold-2 | ledger | 82/84 | 41 | 28,847 | 1730 | call 2 |
+
+- With the index in the prompt all four runs loaded the skill at their first or second call, and three then
+  did what it says (NOTES.md, tests, then code).
+- Against the runs that never saw the skill (same model, single arm, 60 turns): spreadsheet 72 and 75
+  against 62, 68 and 69, with more tokens (29.9k and 46.1k against 26.7k to 28.0k); ledger 76 and 82 against
+  84, 84 and 84, also with more tokens. Two runs a side: the skill may help the harder task and cost turns
+  on the easier one, and nothing here is settled.
+- No edit was tested. The editor (the same local model) quoted a step and its continuation line as `find`,
+  and `apply` matched single lines only, twice. `find` may now quote a few consecutive lines, the prompt
+  says to copy the line exactly, and an unusable round is written to `tune.jsonl`.
+- r0-hold-2 printed nothing for an empty journal's report; the spec now says the last two lines are printed.
+
+## 2026-12-12 — `kc tune` end to end on the local engine: two edits tried, none kept
+
+The run above carried on in the same folder (the four baseline runs were reused, as intended) with
+`--rounds 2 --runs 2`, build d384cf8, the ledger spec held at its 3e55ec9 text. 8 more runs, about 5 h;
+7.3 h of engine time for the whole tune. The editor was the same local model.
+
+| | score | generated | requests | wall s |
+|---|---|---|---|---|
+| start, train (spreadsheet) | 98.0% | 37,969 | 60.0 | 2218 |
+| round 1, train | 65.3% | 43,347 | 60.0 | 2854 |
+| round 2, train | 84.7% | 32,700 | 60.0 | 1890 |
+| start, held out (ledger) | 94.0% | 27,697 | 50.5 | 1692 |
+| round 1, held out | 97.0% | 28,078 | 60.0 | 1844 |
+| round 2, held out | 97.6% | 25,689 | 54.5 | 1586 |
+
+- Round 1 added "write each module as one complete file in a single write call". Rejected: held-out tokens
+  +1%, train score down. The model mostly ignored it (28 and 30 edit calls in two of the four runs). One
+  train run's hidden tests were killed at 600 s with 37 finished, so its score counts a slow build as failures.
+- Round 2 replaced the final "read the spec again" step with ticking NOTES.md. Rejected: held-out tokens
+  -7.2%, under the 10% bar, and train score down, most of it one run with broken operator precedence (56/75).
+- The loop works as built: resume, the edit format with multi-line `find`, the gate, the files it leaves.
+  What it shows about tuning on this setup is less encouraging. Spreadsheet scores with one and the same
+  skill ran from 56 to 75 (and 37 with the test timeout); with two runs a side a score drop cannot tell a
+  bad edit from a bad run, and the gate is right to refuse. The editor's reasons cited counts the logs do
+  not bear out ("edits outnumber writes 3:1", "9 reads of the spec"; every run read SPEC.md once). The
+  digest now carries the SPEC.md read count and the prompt says to use only the numbers given.
+- To get an edit accepted or refuted for real this needs 4 or more runs a side, which is a day per round on
+  the 2060, or a cloud profile with `--parallel`.
 ## 2026-12-12 — Models in the room's settings; the IQ2_S quant
 
 - Settings > Models (PR 37): pick the profile new tasks use (and per task in the new-task box), see every

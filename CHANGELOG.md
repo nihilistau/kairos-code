@@ -9,6 +9,13 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+- **`kc tune` (M13).** Tunes one skill file from scored runs: an editor model sees how runs of a train task
+  went and proposes one small edit; it is kept only if runs of a held-out task generate at least 10% fewer
+  tokens with no drop in score on either task. A tuning run that is killed carries on from the same
+  `--out` folder.
+- **A second benchmark and `kc eval --skill` (M13, first half).** `eval/bench-ledger` is a double-entry
+  ledger with 84 hidden tests (`--bench eval/bench-ledger --hidden-total 84`). `--skill FILE` gives the run one
+  skill and nothing else from skills, memory or notes; the row's arm ends in `+skill[name]`.
 - **Planner (M11).** `kc plan "goal"` writes `.kc/plan/PLAN.md` and a file per milestone (scope, done-when
   commands), knowing which profiles and harnesses can do the work. `--planner <profile>` on `kc run` and
   `kc eval` plans first, on a stronger model if you like, and the agent doing the work follows the plan.

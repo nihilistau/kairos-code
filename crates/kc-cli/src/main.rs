@@ -7,6 +7,7 @@ mod plan;
 mod run;
 mod serve;
 mod tui;
+mod tune;
 
 use clap::{Parser, Subcommand};
 use kc_config::profile::{self, Profile};
@@ -51,6 +52,8 @@ enum Cmd {
     Dashboard(dashboard::DashboardArgs),
     /// List the model profiles kc can use, where each comes from, and whether its key is there.
     Profiles(ProfilesArgs),
+    /// Tune a skill file from scored runs: small edits, kept only when a held-out task takes less work.
+    Tune(tune::TuneArgs),
     /// List the skills the agent can load, and where kc looks for them.
     Skills(know::SkillsArgs),
     /// List the project's and user's memory files, or print one.
@@ -132,6 +135,7 @@ fn main() -> ExitCode {
         Some(Cmd::Update) => admin::update(),
         Some(Cmd::Harnesses) => admin::harnesses(),
         Some(Cmd::Skills(a)) => know::skills(a),
+        Some(Cmd::Tune(a)) => tune::tune(a),
         Some(Cmd::Memory(a)) => know::memory(a),
         Some(Cmd::Notes(a)) => know::notes(a),
         Some(Cmd::Ask(a)) => rt.block_on(ask(a)),

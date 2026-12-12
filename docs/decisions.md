@@ -729,3 +729,32 @@ The turn nudge speaks once, at 75% of the turns. A meter on every turn might let
 might be noise that a small model starts answering. It goes on the end of the turn's last tool result, not
 in a message of its own, so the history stays tool-call/tool-result pairs and the prefix is untouched. It
 stays behind `--meter` until a team eval shows which way it goes.
+
+## 2026-12-12 — `kc eval --skill` installs the skill, it does not paste it into the prompt
+
+SkillOpt prepends the skill to the prompt. In kc a skill is a file the model chooses to load from a one-line
+index entry, so a tuned skill has to earn its load: a description that doesn't get it loaded is a failed
+skill, and the score should show that. `--skill` therefore copies the file into the run's `.kc/skills/` and
+adds only the index and the `skill` tool. Memory and notes stay off so the run differs from a plain one by
+the skill alone.
+
+## 2026-12-12 — The second benchmark is a ledger
+
+It had to be unlike the spreadsheet in what goes wrong: no expression parser or recalculation, but exact
+decimal arithmetic, line-numbered errors with fixed messages, text formats that must match to the character,
+and a CLI with exit codes. Same shape otherwise (pure Python, one package, hidden pytest file), so
+`kc eval --bench` runs it unchanged. Its reference implementation stays out of the repo, where an agent with
+file access to the checkout could read it.
+
+## 2026-12-12 — `kc tune` keeps an edit on held-out work, not train score
+
+SkillOpt gates edits on a held-out score. Here both tasks are passed almost completely without a skill, so
+the gate is work: mean tokens generated on the held-out task must fall by 10%, and mean score must not fall
+on either task. Tokens generated, not wall time, because it is the same number on the 2060 and on a cloud
+provider; requests follow it. The editor sees only train runs, as digests (calls per tool, when tests first
+ran, whether the skill was loaded, repeats, timeouts), never the held-out task or any hidden test. Each
+version gets several runs a side (default 3) because single runs of one build have differed by 30% and more;
+with a local model that is hours per round, which is why `--parallel` exists for cloud profiles. Edits are
+one line in, one line out or one line changed, capped at 600 characters, and can't touch the name: a model
+asked to "improve" a file rewrites it, and then nothing says which change mattered. `kc tune` drives `kc
+eval` and `kc ask` as child processes, so a tuning run is ordinary eval runs anyone can inspect.
