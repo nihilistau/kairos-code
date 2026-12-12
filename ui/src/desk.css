@@ -216,6 +216,8 @@ button.pill { cursor: pointer; } button.pill:hover { border-color: var(--line); 
 .th-in textarea { flex: 1; min-width: 8em; min-height: 2.3em; max-height: 8em; field-sizing: content; }
 .th-in .cwd { flex: .45; min-width: 6em; font-size: .85em; }
 .th-in-msg { flex-basis: 100%; }
+.th-in .model { flex: none; max-width: 16em; font-size: .85em; }
+.th-in.new textarea { flex-basis: 100%; } .th-in.new .cwd { flex: 1; }
 
 /* ---- Sessions list -------------------------------------------------------------------------------- */
 .navp { display: flex; flex-direction: column; gap: .5em; height: 100%; min-height: 0; }
@@ -305,13 +307,29 @@ button.pill { cursor: pointer; } button.pill:hover { border-color: var(--line); 
 .bell .menu-btn { position: relative; }
 .badge { position: absolute; top: -5px; right: -6px; min-width: 16px; height: 16px; border-radius: 8px; background: #e2685b; color: #fff; font: 600 10px/16px var(--mono); font-style: normal; text-align: center; padding: 0 4px; }
 .modal { position: fixed; inset: 0; z-index: 50; background: rgba(4, 6, 10, .6); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; font-size: 13.5px; }
-.modal-box { width: 520px; max-width: 92vw; max-height: 86vh; overflow-y: auto; background: #0d141f; border: 1px solid rgba(160, 190, 220, .22); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+.modal-box { width: 620px; max-width: 92vw; max-height: 86vh; overflow-y: auto; background: #0d141f; border: 1px solid rgba(160, 190, 220, .22); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
 .modal-h { display: flex; align-items: center; font-size: 16px; }
 .set-sec { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--t3); margin-top: 10px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 3px 0; }
 .set-row > span:first-of-type { display: flex; flex-direction: column; } .set-row em { font-style: normal; color: var(--t3); font-size: .88em; }
 .set-row input[type=checkbox] { order: 2; width: 18px; height: 18px; accent-color: var(--accent); }
-.set-row input:not([type=checkbox]), .set-row select { width: 220px; } .set-btns { display: flex; gap: 8px; flex-direction: row !important; }
+.set-row input:not([type=checkbox]), .set-row select, .set-row textarea { width: 260px; }
+.mdl-list { display: flex; flex-direction: column; gap: 2px; }
+.mdl-h { font-size: 11.5px; color: var(--t2); margin-top: 6px; display: flex; gap: 10px; align-items: baseline; }
+.mdl-row { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: 8px; border: 1px solid transparent; }
+.mdl-row.on { border-color: rgba(70, 217, 230, .35); background: rgba(70, 217, 230, .06); }
+.mdl-row .pill { flex: none; font-size: 11px; }
+.mdl-pick { border: none; background: transparent; color: var(--accent); padding: 0 2px; font-size: 14px; }
+.mdl-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mdl-main em { font-style: normal; color: var(--t3); font-size: .86em; overflow-wrap: anywhere; }
+.mdl-main em.mono { font-family: var(--mono); font-size: .78em; }
+.mdl-add { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(17, 24, 36, .6); }
+.mdl-hits { display: flex; flex-direction: column; max-height: 260px; overflow-y: auto; gap: 1px; }
+.mdl-hit { display: flex; flex-direction: column; align-items: flex-start; text-align: left; border: none; border-radius: 6px; background: transparent; padding: 4px 8px; }
+.mdl-hit:hover { background: rgba(70, 217, 230, .08); }
+.mdl-hit em { font-style: normal; color: var(--t3); font-size: .85em; }
+.mdl-form { display: flex; flex-direction: column; gap: 4px; }
+.set-btns button.on { border-color: var(--accent); color: var(--accent); } .set-btns { display: flex; gap: 8px; flex-direction: row !important; }
 
 /* The room's panels: big type, read from across the room. Scroll bars and menus scale with it. */
 .dp-body { position: relative; }

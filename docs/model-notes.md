@@ -26,6 +26,35 @@ Launch used by the test-project coding runs (128k, q8 KV) — this is the server
 D:\llama.cpp13024-cu124\llama-server.exe -m D:\Files\Models\Qwen4-35b-A3-Uncensored\Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-trunk.gguf --ple F:\llama-ple\Qwen4-35B-A3B-Uncensored-AD-PLE.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 5120 -c 131072 -ctk q8_0 -ctv q8_0 --parallel 1 --jinja --alias qwen4-35b --port 8080
 ```
 
+## Qwen4-35B-A3B GSQ-RCO IQ2_S (tried 2026-12-12)
+
+`C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S`: the same `qwen4exp` architecture, a 13.4 GB trunk
+(`...-IQ2_S-00001-of-00002.gguf`, file type IQ2_S, mixed IQ1_S to Q8_0 tensors) whose part 2 is the n-gram
+(PLE) table `Qwen4-35B-A3B-ngram-Q8_0.gguf` (21.8 GB), plus a BF16 mmproj. kairos-code-engine can't load it
+yet: it has no IQ1_S/IQ1_M/IQ2_XXS/IQ2_XS/IQ2_S/IQ3_XXS/IQ3_S/Q6_K kernels.
+
+Compared with the IQ4_XS above on llama-server b13024 with the same 128k / q8 launch line (only `-m` and
+`--ple` changed), one after the other, nothing else on the GPU:
+
+| | IQ2_S (GSQ-RCO) | IQ4_XS (Uncensored AD) |
+|---|---|---|
+| Decode, short prompt | 41–42 tok/s | 22–25 tok/s |
+| Prefill, 11k-token prompt | 318 tok/s | 171 tok/s |
+| VRAM after load | 10.2 GB | 10.9 GB |
+| kc eval, single arm, no think, 60 turns | 70/75 hidden, 57/74 edge, 25 min | 47/75 hidden, 30/74 edge, 73 min |
+
+- One eval run each; single runs of the same model varied from 49% to 100% in the skill tuning earlier
+  the same day, so the scores alone don't rank them. The speed gap is consistent across all three probes.
+- The IQ4_XS decode here is below the 35.6 tok/s benchmarked on 12-06; the 12-12 conditions (three
+  CPU llama-servers left running for Kairos, its PLE on F:) were the same for both runs.
+- The IQ2_S's first request after loading took 81 s (lazy reads of the n-gram table from C:).
+
+Launch (128k, q8 KV, profile `qwen4-35b-local`):
+
+```
+D:\llama.cpp\b13024-cu124\llama-server.exe -m C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S\Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf --ple C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S\Qwen4-35B-A3B-ngram-Q8_0.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 5120 -c 131072 -ctk q8_0 -ctv q8_0 --parallel 1 --jinja --alias qwen4-35b --port 8080
+```
+
 ## As a coding agent
 
 From `D:\Files\Projects	est-project` (spec: a spreadsheet engine package + CLI, scored by 75 hidden tests).

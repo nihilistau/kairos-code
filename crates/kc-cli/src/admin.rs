@@ -1,7 +1,7 @@
 //! `kc profiles` and `kc update`: what kc can run with, and whether there's a newer kc.
 
-use kc_config::profile::{self, BackendKind, Origin, Profile, ProfileError};
-use serde_json::json;
+use kc_config::profile::{self, Origin};
+use kc_server::models::rows_of;
 use std::process::Command;
 use std::time::Duration;
 
@@ -63,46 +63,6 @@ pub fn profiles(json: bool) -> Result<(), Box<dyn std::error::Error>> {
 /// never as itself.
 fn profile_rows() -> Vec<serde_json::Value> {
     rows_of(&profile::list())
-}
-
-/// A profile's backend as it is written in a TOML file, so `--json` and the profiles agree.
-fn backend_name(b: &BackendKind) -> &'static str {
-    match b {
-        BackendKind::OpenaiCompat => "openai-compat",
-        BackendKind::Anthropic => "anthropic",
-        BackendKind::SpDaemon => "sp-daemon",
-    }
-}
-
-/// Same, over an explicit list, so the shape can be checked without touching real profiles.
-fn rows_of(list: &[(String, Origin, Result<Profile, ProfileError>)]) -> Vec<serde_json::Value> {
-    let origin_of = |o: &Origin| match o {
-        Origin::File(path) => path.display().to_string(),
-        Origin::BuiltIn => "built in".to_owned(),
-    };
-    list.iter()
-        .map(|(name, origin, loaded)| match loaded {
-            Ok(p) => json!({
-                "name": name,
-                "origin": origin_of(origin),
-                "backend": backend_name(&p.backend),
-                "base_url": p.base_url,
-                "model": p.model,
-                "context": p.context,
-                "vision": p.vision,
-                "key": match &p.key {
-                    None => "not needed",
-                    Some(k) if k.resolve().is_ok() => "found",
-                    Some(_) => "missing",
-                },
-            }),
-            Err(e) => json!({
-                "name": name,
-                "origin": origin_of(origin),
-                "error": e.to_string(),
-            }),
-        })
-        .collect()
 }
 
 /// `1.2.3` or `v1.2.3` as numbers, for comparing.
@@ -177,6 +137,8 @@ pub fn harnesses() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kc_config::profile::{Profile, ProfileError};
+    use serde_json::json;
     use std::path::{Path, PathBuf};
 
     #[test]

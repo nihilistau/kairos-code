@@ -33,6 +33,8 @@ const DEFAULT_SETTINGS = {
   reasoning: false,        // show the model's reasoning in threads
   text: 'm',               // standard view text size: s, m, l
   cwd: '',                 // folder new tasks start in
+  profile: '',             // model profile new tasks use ('' = kc serve's default)
+  modelDirs: '',           // folders searched for .gguf files, one per line
   kairosUser: '',
 }
 
@@ -172,8 +174,8 @@ export function DeskProvider({ children }) {
   }
 
   // -- acting on tasks --
-  const startTask = async (prompt, cwd, key = 'code') => {
-    const t = await api.deskStartTask(prompt, cwd || settings.cwd || undefined)
+  const startTask = async (prompt, cwd, key = 'code', profile) => {
+    const t = await api.deskStartTask(prompt, cwd || settings.cwd || undefined, profile ?? (settings.profile || undefined))
     open({ kind: 'task', id: t.id }, key)
     refresh()
     return t

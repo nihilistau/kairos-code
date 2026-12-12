@@ -16,6 +16,11 @@
 //! | GET | /v1/desk/sessions | projects with sessions on disk, and their newest sessions |
 //! | GET | /v1/desk/sessions/{project}/{id}?limit= | one session's conversation as items |
 //! | GET | /v1/desk/teams/{team}/agents/{agent}?limit= | what one agent of a team has been doing |
+//! | GET | /v1/desk/models | every profile, the default, and whether each local server answers |
+//! | POST | /v1/desk/models | add a profile: `{"name", "kind": "openrouter"\|"local", "model", "base_url"?, "context"?, "thinking"?, "vision"?, "note"?, "replace"?}` |
+//! | DELETE | /v1/desk/models/{name} | remove one of the user's own profiles |
+//! | GET | /v1/desk/models/openrouter | OpenRouter's models (cached for 10 minutes) |
+//! | POST | /v1/desk/models/files | `{"dirs": [...]}`: the GGUF files in those folders and what their headers say |
 //! | any | /kairos/… | passed through to the Kairos gateway, when one is set |
 //! | GET | /room/… | the Kairos room (`ui/dist`), when it is built |
 //!
@@ -25,6 +30,7 @@
 
 use crate::McpTasks;
 use crate::desk::Desk;
+use crate::models::{Models, NewProfile};
 use crate::tasks::{TaskSpec, Tasks};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -32,7 +38,7 @@ use axum::middleware::{self, Next};
 use axum::response::Redirect;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -48,6 +54,7 @@ struct App {
     token: Option<Arc<str>>,
     room: Arc<Room>,
     http: reqwest::Client,
+    openrouter: Arc<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>>,
 }
 
 /// The Kairos room's side of the server: what its walls read, where Kairos is, and where its files are.
@@ -58,6 +65,8 @@ pub struct Room {
     pub kairos_url: Option<String>,
     /// The built room (`ui/dist`).
     pub ui_dir: Option<PathBuf>,
+    /// The model settings: the default profile and where new profiles go.
+    pub models: Models,
 }
 
 pub fn router(tasks: Arc<Tasks>, token: Option<String>) -> Router {
@@ -73,6 +82,7 @@ pub fn router_with(tasks: Arc<Tasks>, token: Option<String>, room: Room) -> Rout
         token: token.map(Arc::from),
         room: Arc::new(room),
         http: reqwest::Client::new(),
+        openrouter: Arc::default(),
     };
     Router::new()
         .route("/tasks", get(list).post(start))
@@ -89,6 +99,10 @@ pub fn router_with(tasks: Arc<Tasks>, token: Option<String>, room: Room) -> Rout
         .route("/v1/desk/sessions", get(desk_sessions))
         .route("/v1/desk/sessions/{project}/{id}", get(desk_transcript))
         .route("/v1/desk/teams/{team}/agents/{agent}", get(desk_agent))
+        .route("/v1/desk/models", get(models_list).post(models_add))
+        .route("/v1/desk/models/openrouter", get(models_openrouter))
+        .route("/v1/desk/models/files", post(models_files))
+        .route("/v1/desk/models/{name}", delete(models_remove))
         .route("/kairos", any(kairos))
         .route("/kairos/{*rest}", any(kairos))
         .layer(middleware::from_fn_with_state(app.clone(), auth))
@@ -346,6 +360,107 @@ async fn desk_agent(
 async fn desk_gpu() -> Json<Value> {
     Json(
         tokio::task::spawn_blocking(crate::desk::gpu)
+            .await
+            .unwrap_or_default(),
+    )
+}
+
+/// Every profile, with a probe of each local server (one probe per address).
+async fn models_list(State(app): State<App>) -> Json<Value> {
+    let room = app.room.clone();
+    let mut v = tokio::task::spawn_blocking(move || room.models.list())
+        .await
+        .unwrap_or_default();
+    let mut urls: Vec<String> = v["profiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["local"].as_bool() == Some(true))
+        .filter_map(|p| p["base_url"].as_str().map(str::to_owned))
+        .collect();
+    urls.sort();
+    urls.dedup();
+    let probes =
+        futures_util::future::join_all(urls.iter().map(|u| crate::models::probe(&app.http, u)))
+            .await;
+    if let Some(rows) = v["profiles"].as_array_mut() {
+        for row in rows {
+            if let Some(i) = row["base_url"]
+                .as_str()
+                .and_then(|u| urls.iter().position(|x| x == u))
+            {
+                row["server"] = probes[i].clone();
+            }
+        }
+    }
+    Json(v)
+}
+
+async fn models_add(State(app): State<App>, Json(req): Json<NewProfile>) -> Response {
+    let room = app.room.clone();
+    match tokio::task::spawn_blocking(move || room.models.add(&req)).await {
+        Ok(Ok(v)) => (StatusCode::CREATED, Json(v)).into_response(),
+        Ok(Err(e)) => err(StatusCode::BAD_REQUEST, &e),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+async fn models_remove(State(app): State<App>, Path(name): Path<String>) -> Response {
+    let room = app.room.clone();
+    match tokio::task::spawn_blocking(move || room.models.remove(&name)).await {
+        Ok(Ok(())) => Json(json!({"ok": true})).into_response(),
+        Ok(Err(e)) => err(StatusCode::BAD_REQUEST, &e),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// OpenRouter's catalogue needs no key. Kept for ten minutes so opening the picker twice costs nothing.
+async fn models_openrouter(State(app): State<App>) -> Response {
+    let mut cache = app.openrouter.lock().await;
+    if let Some((at, v)) = cache.as_ref()
+        && at.elapsed() < Duration::from_secs(600)
+    {
+        return Json(v.clone()).into_response();
+    }
+    let url = std::env::var("KC_OPENROUTER_MODELS_URL")
+        .unwrap_or_else(|_| "https://openrouter.ai/api/v1/models".into());
+    let got = async {
+        let r = app
+            .http
+            .get(&url)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("{} from {url}", r.status()));
+        }
+        let bytes = r.bytes().await.map_err(|e| e.to_string())?;
+        serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string())
+    }
+    .await;
+    match got {
+        Ok(raw) => {
+            let v = crate::models::openrouter_catalog(&raw);
+            *cache = Some((std::time::Instant::now(), v.clone()));
+            Json(v).into_response()
+        }
+        Err(e) => err(
+            StatusCode::BAD_GATEWAY,
+            &format!("OpenRouter's model list didn't load: {e}"),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct FilesBody {
+    dirs: Vec<PathBuf>,
+}
+
+async fn models_files(Json(b): Json<FilesBody>) -> Json<Value> {
+    let dirs: Vec<PathBuf> = b.dirs.into_iter().take(16).collect();
+    Json(
+        tokio::task::spawn_blocking(move || crate::models::scan(&dirs))
             .await
             .unwrap_or_default(),
     )
