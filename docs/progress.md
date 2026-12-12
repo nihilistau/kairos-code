@@ -1154,6 +1154,18 @@ The run above carried on in the same folder (the four baseline runs were reused,
   digest now carries the SPEC.md read count and the prompt says to use only the numbers given.
 - To get an edit accepted or refuted for real this needs 4 or more runs a side, which is a day per round on
   the 2060, or a cloud profile with `--parallel`.
+## 2026-12-12 — Models in the room's settings; the IQ2_S quant
+
+- Settings > Models (PR 37): pick the profile new tasks use (and per task in the new-task box), see every
+  profile with local servers checked live and cloud keys checked, add profiles from OpenRouter's model list
+  or for GGUF files found in named folders (headers read for name, quant, split parts). New profiles go in
+  `~/.kairos-code/profiles`. Server side in `kc-server/src/models.rs`, five routes under `/v1/desk/models`.
+- New quant (Qwen4-35B-A3B GSQ-RCO IQ2_S) against the IQ4_XS on llama-server b13024, same flags: decode
+  41 vs 24 tok/s, prefill at 11k 318 vs 171 tok/s; kc eval single arm 70/75 in 25 min vs 47/75 in 73 min,
+  one run each (details in `docs/model-notes.md`).
+- Next: repeat evals before switching the default; IQ1/IQ2/IQ3 and Q6_K kernels in kairos-code-engine if the
+  IQ2_S stays ahead; starting or swapping the local server from the room.
+
 
 ## 2026-12-12 — M14: git and GitHub
 

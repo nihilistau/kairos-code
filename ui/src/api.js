@@ -42,7 +42,7 @@ export const api = {
   deskTasks: () => json('/tasks')
     .then((r) => ({ online: true, tasks: (r.tasks || []).slice(0, 20) }))
     .catch((e) => ({ online: false, error: e.message, tasks: [] })),
-  deskStartTask: (prompt, cwd) => post('/tasks', cwd ? { prompt, cwd } : { prompt }),
+  deskStartTask: (prompt, cwd, profile) => post('/tasks', { prompt, ...(cwd ? { cwd } : {}), ...(profile ? { profile } : {}) }),
   deskAnswer: (task, question_id, answer) => post(`/tasks/${task}/answer`, { question_id, answer }),
   deskTell: (task, text) => post(`/tasks/${task}/tell`, { text }),
   deskCancel: (task) => post(`/tasks/${task}/cancel`, {}),
@@ -51,6 +51,11 @@ export const api = {
   deskEvents: (task, since, wait, signal) => json(`/tasks/${task}/events?since=${since}&wait=${wait}&limit=500`, { signal }),
   deskSessions: () => json('/v1/desk/sessions'),
   deskTranscript: (project, id) => json(`/v1/desk/sessions/${encodeURIComponent(project)}/${encodeURIComponent(id)}?limit=600`),
+  deskModels: () => json('/v1/desk/models'),
+  deskAddModel: (p) => post('/v1/desk/models', p),
+  deskRemoveModel: (name) => json(`/v1/desk/models/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deskOpenRouter: () => json('/v1/desk/models/openrouter'),
+  deskModelFiles: (dirs) => post('/v1/desk/models/files', { dirs }),
   deskAgent: (team, agent) => json(`/v1/desk/teams/${encodeURIComponent(team)}/agents/${encodeURIComponent(agent)}?limit=400`),
 
   // Shannon's chat: SSE from the Kairos gateway.

@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { api } from './api.js'
 import { taskItems, fold, group, targetKey } from './feed.js'
 import { useDesk, useTargetInfo } from './store.jsx'
+import { ModelSelect, useModelList } from './models.jsx'
 
 // One conversation, live: what was asked, what the agent says, each tool call as it runs, questions to
 // answer, and a box to say more.
@@ -242,6 +243,8 @@ function Composer({ target, info, running, panelKey }) {
   const d = useDesk()
   const [text, setText] = useState('')
   const [cwd, setCwd] = useState('')
+  const [profile, setProfile] = useState(null)
+  const models = useModelList(!target)
   const [msg, setMsg] = useState('')
   const [sending, setSending] = useState(false)
   const offline = d.tasks && !d.tasks.online
@@ -253,7 +256,7 @@ function Composer({ target, info, running, panelKey }) {
     setSending(true); setMsg('')
     try {
       if (running) await d.tell(target.id, t)
-      else await d.startTask(t, folder, panelKey)
+      else await d.startTask(t, folder, panelKey, profile ?? undefined)
       setText('')
     } catch (err) { setMsg(err.message) } finally { setSending(false) }
   }
@@ -261,11 +264,12 @@ function Composer({ target, info, running, panelKey }) {
     : running ? 'Say more to this task; it reads it before its next step'
     : target ? `New task${folder ? ` in ${folder}` : ''}` : 'Hand Kairos Code a task'
   return (
-    <form className="th-in" onSubmit={send}>
+    <form className={`th-in ${target ? '' : 'new'}`} onSubmit={send}>
       <textarea value={text} rows={1} disabled={offline} placeholder={hint}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) send(e) }} />
       {!target && <input className="cwd" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder={d.settings.cwd || 'in folder (optional)'} disabled={offline} />}
+      {!target && models && <ModelSelect className="model" title="Model for this task" value={profile ?? d.settings.profile} onChange={setProfile} models={models} />}
       <button className="go" disabled={offline || sending || !text.trim()}>{running ? 'Send' : 'Start'}</button>
       {msg && <div className="err small th-in-msg">{msg}</div>}
     </form>

@@ -67,6 +67,7 @@ async fn the_room_its_desk_and_kairos() {
         },
         kairos_url: Some(fake_kairos().await),
         ui_dir: Some(ui),
+        ..Room::default()
     };
     let base = listen(router_with(no_tasks(), Some("s3cret".into()), room)).await;
     let c = reqwest::Client::new();
@@ -192,4 +193,108 @@ async fn without_kairos_or_a_build() {
         .await
         .unwrap();
     assert_eq!(r.status(), 502);
+}
+
+/// The model settings: profiles added and removed in the user's folder, and GGUF files read from a folder.
+#[tokio::test]
+async fn model_settings_add_remove_and_find_files() {
+    let d = tempfile::tempdir().unwrap();
+    let models_dir = d.path().join("models/qwen");
+    std::fs::create_dir_all(&models_dir).unwrap();
+    // A GGUF header with an architecture, a name and a file type, and no tensors.
+    let mut g = b"GGUF".to_vec();
+    g.extend(3u32.to_le_bytes());
+    g.extend(0u64.to_le_bytes());
+    g.extend(3u64.to_le_bytes());
+    for (k, v) in [
+        ("general.architecture", "qwen4exp"),
+        ("general.name", "Tiny"),
+    ] {
+        g.extend((k.len() as u64).to_le_bytes());
+        g.extend(k.as_bytes());
+        g.extend(8u32.to_le_bytes());
+        g.extend((v.len() as u64).to_le_bytes());
+        g.extend(v.as_bytes());
+    }
+    let k = "general.file_type";
+    g.extend((k.len() as u64).to_le_bytes());
+    g.extend(k.as_bytes());
+    g.extend(4u32.to_le_bytes());
+    g.extend(28u32.to_le_bytes());
+    std::fs::write(models_dir.join("tiny-IQ2_S.gguf"), &g).unwrap();
+    std::fs::write(models_dir.join("notes.txt"), "not a model").unwrap();
+
+    let room = Room {
+        models: kc_server::models::Models {
+            default: "qwen4-35b-engine".into(),
+            user_dir: Some(d.path().join("profiles")),
+        },
+        ..Room::default()
+    };
+    let base = listen(router_with(no_tasks(), None, room)).await;
+    let c = reqwest::Client::new();
+
+    let r = c
+        .post(format!("{base}/v1/desk/models"))
+        .json(&json!({"name": "tiny-local", "kind": "local", "model": "tiny", "base_url": "http://127.0.0.1:9"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let text = std::fs::read_to_string(d.path().join("profiles/tiny-local.toml")).unwrap();
+    assert!(text.contains("model = \"tiny\""), "{text}");
+
+    let r = c
+        .post(format!("{base}/v1/desk/models"))
+        .json(&json!({"name": "../escape", "kind": "local", "model": "x"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+
+    let v: Value = c
+        .get(format!("{base}/v1/desk/models"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v["default"], "qwen4-35b-engine");
+    assert!(
+        v["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "qwen4-35b-engine")
+    );
+
+    let v: Value = c
+        .post(format!("{base}/v1/desk/models/files"))
+        .json(&json!({"dirs": [d.path().join("models")]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let files = v["folders"][0]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{v}");
+    assert_eq!(files[0]["quant"], "IQ2_S");
+    assert_eq!(files[0]["name"], "Tiny");
+    assert_eq!(files[0]["role"], "model");
+
+    let r = c
+        .delete(format!("{base}/v1/desk/models/tiny-local"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(!d.path().join("profiles/tiny-local.toml").exists());
+    let r = c
+        .delete(format!("{base}/v1/desk/models/qwen4-35b-engine"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
 }

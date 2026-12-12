@@ -45,6 +45,7 @@ async fn desk_git_shows_branch_changes_and_commits() {
         },
         kairos_url: None,
         ui_dir: None,
+        ..Default::default()
     };
     let f: Factory = Arc::new(|_| Err("no agents in this test".into()));
     let app = router_with(Tasks::new(f, 1, None), None, room);

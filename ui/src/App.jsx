@@ -4,6 +4,7 @@ import Room from './Room.jsx'
 import Workspace from './Workspace.jsx'
 import { TYPES } from './registry.jsx'
 import { Menu, Item, NoteRow } from './panels.jsx'
+import { ModelSettings } from './models.jsx'
 
 // The window: a bar across the top (which view, what is running, notifications, settings) and under it
 // either the 3D room or the standard layout. Both show the same panels from the same data.
@@ -72,6 +73,7 @@ function Settings({ onClose, flat, view }) {
         <label className="set-row"><span><b>Text size</b><em>In the standard layout</em></span>
           <select value={s.text} onChange={(e) => d.set({ text: e.target.value })}><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></label>
         <Check k="motion" hint="Pulses, travelling messages and working dots">Motion</Check>
+        <ModelSettings />
         <div className="set-sec">Threads</div>
         <Check k="reasoning" hint="Show the model's reasoning where a session kept it">Reasoning</Check>
         <label className="set-row"><span><b>Folder for new tasks</b><em>Used when a task names none</em></span>
