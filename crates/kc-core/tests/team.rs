@@ -244,6 +244,65 @@ async fn a_finished_agent_is_not_parked() {
 }
 
 #[tokio::test]
+async fn two_slots_run_two_agents_at_once() {
+    let ok = |key: &str| format!("{{\"timings\": {{\"{key}\": 7.0}}}}");
+    let (url, seen) = serve(vec![
+        ok("save_ms"),    // C takes the least recently used slot (A's): save A
+        ok("save_ms"),    // A comes back to the least recently used slot (C's): save C
+        ok("restore_ms"), //   restore A
+    ])
+    .await;
+    let backend = Backend::from_profile(&profile(&url)).unwrap();
+    let reg = SlotRegistry::new("t4", true).with_slots(2);
+    let m = reg.for_backend(&backend).unwrap();
+    assert_eq!(m.slots(), 2);
+    // A and B hold a slot each at the same time, with no slot calls.
+    let a = m.acquire("A", &backend).await;
+    let b = m.acquire("B", &backend).await;
+    assert_eq!((a.slot, b.slot), (Some(0), Some(1)));
+    // A third agent waits while both are busy.
+    let waiting = tokio::time::timeout(
+        std::time::Duration::from_millis(100),
+        m.acquire("C", &backend),
+    )
+    .await;
+    assert!(waiting.is_err(), "C should wait for a free slot");
+    drop(a);
+    drop(b);
+    let c = m.acquire("C", &backend).await;
+    assert_eq!(c.slot, Some(0));
+    assert!(c.cold);
+    drop(c);
+    // B's KV is still in slot 1: B goes straight back to it.
+    let b = m.acquire("B", &backend).await;
+    assert_eq!(b.slot, Some(1));
+    assert!(!b.cold);
+    drop(b);
+    // A was parked: it takes the least recently used slot and is restored there.
+    let a = m.acquire("A", &backend).await;
+    assert_eq!(a.slot, Some(0));
+    assert!(!a.cold, "A restored");
+    drop(a);
+    let files: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|b| b["filename"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(files, ["kc-t4-A.bin", "kc-t4-C.bin", "kc-t4-A.bin"]);
+    let st = m.stats().await;
+    assert_eq!((st.handovers, st.saves, st.restores), (4, 2, 1));
+}
+
+#[test]
+fn the_orchestrator_hears_how_many_workers_can_run_at_once() {
+    assert_eq!(kc_core::team::orchestrator_note(1), ORCHESTRATOR_NOTE);
+    let two = kc_core::team::orchestrator_note(2);
+    assert!(two.contains("up to 2 run at the same time"), "{two}");
+    assert!(!two.contains("one at a time"));
+}
+
+#[tokio::test]
 async fn parking_turns_off_when_the_server_cannot_save() {
     let (url, _) = common::serve_status(vec![(
         501,

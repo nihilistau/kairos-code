@@ -97,6 +97,8 @@ pub struct ChatRequest {
     pub top_p: Option<f32>,
     pub top_k: Option<u32>,
     pub min_p: Option<f32>,
+    /// The llama-server slot to run on (`id_slot`), when agents share a server's slots.
+    pub slot: Option<u32>,
 }
 
 /// What arrives while a response streams.

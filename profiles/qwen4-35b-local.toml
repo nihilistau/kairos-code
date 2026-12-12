@@ -1,5 +1,5 @@
-# Local Qwen4-35B-A3B on llama-server (launch lines in docs/model-notes.md).
-# The server running now is the 128k / q8 KV config; switch `context` to 262144 for the 256k / q4 launch.
+# Local Qwen4-35B-A3B on llama-server (launch lines in docs/model-notes.md). The default profile.
+# The server running now is the GSQ-RCO IQ2_S quant, 128k / q8 KV, n-gram drafting on.
 name = "qwen4-35b-local"
 backend = "openai-compat"
 base_url = "http://127.0.0.1:8080"
@@ -7,7 +7,7 @@ model = "qwen4-35b"           # llama-server --alias
 context = 131072
 quirks = [
   "Thinking with no budget spends the whole output on reasoning for a big task (0/75 at 32k max_tokens).",
-  "Decode drops from ~36 tok/s at short context to ~23 tok/s past ~30k tokens of history (llama-server log, cc-staged run).",
+  "IQ2_S: decode ~45 tok/s short, ~28 tok/s after a 30k prompt; rewriting text in the context ~119 tok/s (n-gram drafts).",
   "MTP speculative decoding is slower on the RTX 2060; leave it off.",
 ]
 

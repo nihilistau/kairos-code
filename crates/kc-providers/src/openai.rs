@@ -53,6 +53,9 @@ impl OpenAiCompat {
         match self.dialect {
             Dialect::LlamaServer => {
                 b.insert("cache_prompt".into(), json!(true));
+                if let Some(slot) = req.slot {
+                    b.insert("id_slot".into(), json!(slot));
+                }
                 b.insert("stream_options".into(), json!({"include_usage": true}));
                 b.insert(
                     "chat_template_kwargs".into(),
@@ -543,6 +546,28 @@ mod tests {
             r#"{"path":"a"}"#
         );
         assert_eq!(b["messages"][1]["tool_call_id"], "c1");
+    }
+
+    #[test]
+    fn a_shared_slot_is_named_to_llama_server_only() {
+        let r = ChatRequest {
+            slot: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(backend(Dialect::LlamaServer).body(&r)["id_slot"], 1);
+        assert!(
+            backend(Dialect::Openrouter)
+                .body(&r)
+                .get("id_slot")
+                .is_none()
+        );
+        let none = ChatRequest::default();
+        assert!(
+            backend(Dialect::LlamaServer)
+                .body(&none)
+                .get("id_slot")
+                .is_none()
+        );
     }
 
     #[test]

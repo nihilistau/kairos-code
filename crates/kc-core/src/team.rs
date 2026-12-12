@@ -77,6 +77,25 @@ work back with notes if it fails, and tick the task in .kc/plan.md when it passe
 (the plan, notes): every change to the project's code or tests goes to a worker, even a one-line fix. Finish \
 with a short summary.";
 
+const ONE_AT_A_TIME: &str =
+    "Workers share this project folder and run one at a time on the local model.";
+
+/// The orchestrator's note for workers on a local server with `slots` slots. With more than one, it says
+/// that many workers can run at once (`background`), on pieces that don't touch the same files.
+pub fn orchestrator_note(slots: u32) -> String {
+    if slots <= 1 {
+        return ORCHESTRATOR_NOTE.to_owned();
+    }
+    ORCHESTRATOR_NOTE.replace(
+        ONE_AT_A_TIME,
+        &format!(
+            "Workers share this project folder; up to {slots} run at the same time on the local model. Start \
+             independent pieces that touch different files together (delegate with background true, then wait \
+             on each); a piece that needs another's code waits for it."
+        ),
+    )
+}
+
 /// The one folder, under the project root, a team's orchestrator may write to.
 pub const ORCHESTRATOR_WRITES: &str = ".kc";
 
