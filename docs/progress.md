@@ -1060,9 +1060,9 @@ build c6e9fb6. These rows are the ledger task, not the spreadsheet; the arm colu
 | plain (0923) | 84/84 | 1948 | 60 | 31,196 | MaxTurns |
 | `--skill spec-to-python` (0955) | 83/84 | 1356 | 39 | 21,947 | Done |
 
-- The skill was in the index (prefix 968 → 1036 tokens) and was never loaded: no `skill` call in the log, no
-  NOTES.md, tests written at turn 17 after the code. So the second run is a second plain run, and 84 against
-  83 is one run each. The index's heading now asks for the load before starting a task; not rerun.
+- The skill was never loaded: no `skill` call in the log, no NOTES.md, tests written at turn 17 after the
+  code. So the second run is a second plain run, and 84 against 83 is one run each. (Corrected later the
+  same day: this was a bug in `--skill`, not the model. See the `kc tune` entry below.)
 - The one failure: `t.postings` held `Posting` objects, not tuples. The spec said "list of (account: str,
   amount: Decimal)"; it now says tuples.
 - The task is too easy to tune a skill for score: the local model passes all 84 on the single arm, as it
@@ -1076,3 +1076,30 @@ build c6e9fb6. These rows are the ledger task, not the spreadsheet; the arm colu
 - Checked: 5 unit tests (parsing an edit out of an answer, applying edits and refusing ones that touch the
   name or hit several lines, the keep rule, reading a results row and a log digest, the editor prompt).
   fmt, clippy, tests pass. The loop itself has not run against a model.
+
+## 2026-12-12 — First `kc tune` run: killed, and it showed `--skill` never reached the prompt
+
+`kc tune … -P qwen4-35b-engine --rounds 1 --runs 2` on Beast (build 722a1b2). The Claude app updated at
+13:09 and killed it after 5 of 8 runs, before the edit's held-out runs.
+
+| run | task | hidden | requests | generated | wall s |
+|---|---|---|---|---|---|
+| r0-train-1 | spreadsheet | 69/75 | 60 (MaxTurns) | 26,714 | 1506 |
+| r0-train-2 | spreadsheet | 68/75 | 60 (MaxTurns) | 28,030 | 1598 |
+| r0-hold-1 | ledger | 84/84 | 25 | 16,779 | 976 |
+| r0-hold-2 | ledger | 84/84 | 60 (MaxTurns) | 20,387 | 1314 |
+| r1-train-1 | spreadsheet | 62/75 | 60 (MaxTurns) | 28,015 | 1567 |
+
+- No run loaded the skill, and the editor's one edit (a wider description) changed nothing. The cause was
+  mine: `kc eval --skill` set the knowledge section after the agent was built, and the system prompt is
+  built in `Agent::new`, so the skill index never reached the model. It had a `skill` tool and nothing
+  saying which skills exist (the 68-token prefix growth was the tool alone). `cfg_knowledge` now rebuilds
+  the system prompt; test `knowledge_set_after_the_agent_is_made_reaches_the_system_prompt`.
+- So every "with skill" run so far (the 0955 ledger run and these five) is a run without a skill, and the
+  skill index heading I had changed on the strength of the 0955 run is back to its M9 wording.
+- What the runs do show: on the single arm with 60 turns the local model scores 62-69 of 75 on the
+  spreadsheet and always runs out of turns, and 84 of 84 on the ledger. The spreadsheet has room on score
+  after all at this budget.
+- `kc tune` now carries on in the same `--out` folder: runs with a results row are not run again, a folder
+  without one is cleared, and a saved edit (`edit-N.json`) is reused.
+- Not yet: any run where the skill is really offered.

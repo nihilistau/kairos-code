@@ -48,7 +48,8 @@ pub struct TuneArgs {
     /// Model requests allowed per run.
     #[arg(long, default_value_t = 60)]
     max_turns: u32,
-    /// Where runs, the log and the tuned skill go.
+    /// Where runs, the log and the tuned skill go. Running again with the same folder carries on: finished
+    /// runs and saved edits are reused.
     #[arg(long, default_value = "eval/tune")]
     out: PathBuf,
 }
@@ -375,9 +376,27 @@ fn runs(
     let dirs: Vec<PathBuf> = (1..=count)
         .map(|i| a.out.join(format!("{label}-{i}")))
         .collect();
-    for batch in dirs.chunks(a.parallel.max(1)) {
+    // A run that already has its row is not run again, so a tuning run that was killed (a reboot, an app
+    // update) carries on where it stopped. A folder without a row is a run that died: start it clean.
+    let done = std::fs::read_to_string(&results).unwrap_or_default();
+    let key = |dir: &Path| {
+        dir.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let todo: Vec<&PathBuf> = dirs
+        .iter()
+        .filter(|d| row_for(&done, &key(d)).is_none())
+        .collect();
+    for dir in &todo {
+        if dir.exists() {
+            std::fs::remove_dir_all(dir)?;
+        }
+    }
+    for batch in todo.chunks(a.parallel.max(1)) {
         let mut children = Vec::new();
         for dir in batch {
+            let dir = *dir;
             let mut c = Command::new(exe()?);
             c.args(["eval", "--arm", "single", "-P", &a.profile])
                 .arg("--skill")
@@ -407,10 +426,7 @@ fn runs(
     dirs.iter()
         .map(|dir| {
             // The row holds the folder's full path; its last part is enough, and the newest row wins.
-            let key = dir
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let key = key(dir);
             let stats = row_for(&csv, &key).ok_or_else(|| format!("no results row for {key}"))?;
             let log = std::fs::read_to_string(dir.join("_kc_log.jsonl")).unwrap_or_default();
             Ok((stats, digest(&log)))
@@ -459,11 +475,20 @@ pub fn tune(a: TuneArgs) -> Result<(), Box<dyn std::error::Error>> {
     let mut history: Vec<(Edit, bool)> = Vec::new();
     let mut kept = 0;
     for round in 1..=a.rounds {
+        let file = a.out.join(format!("skill-{round}.md"));
+        let edit_file = a.out.join(format!("edit-{round}.json"));
         let prompt = editor_prompt(&skill, &base_train, &history);
         // One retry with the reason, for an edit that can't be applied.
         let mut problem = None;
-        let mut found = None;
+        // An edit saved by an earlier, interrupted run of this round is used again, not asked for again.
+        let mut found = std::fs::read_to_string(&edit_file)
+            .ok()
+            .and_then(|t| parse_edit(&t).ok())
+            .and_then(|e| apply(&skill, &e).ok().map(|s| (e, s)));
         for _ in 0..2 {
+            if found.is_some() {
+                break;
+            }
             let q = match &problem {
                 Some(p) => {
                     format!("{prompt}\nYour last answer could not be used: {p}. Answer again.\n")
@@ -486,7 +511,11 @@ pub fn tune(a: TuneArgs) -> Result<(), Box<dyn std::error::Error>> {
             continue;
         };
         eprintln!("round {round}: {} {:?} ({})", edit.op, edit.find, edit.why);
-        let file = a.out.join(format!("skill-{round}.md"));
+        std::fs::write(
+            &edit_file,
+            serde_json::json!({"op": edit.op, "find": edit.find, "text": edit.text, "why": edit.why})
+                .to_string(),
+        )?;
         std::fs::write(&file, &candidate)?;
         let cand_train = runs(&a, &train, &file, &format!("r{round}-train"), a.runs)?;
         let cand_hold = runs(&a, &hold, &file, &format!("r{round}-hold"), a.runs)?;
