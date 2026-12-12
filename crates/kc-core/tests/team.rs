@@ -299,6 +299,7 @@ fn the_orchestrator_hears_how_many_workers_can_run_at_once() {
     assert_eq!(kc_core::team::orchestrator_note(1), ORCHESTRATOR_NOTE);
     let two = kc_core::team::orchestrator_note(2);
     assert!(two.contains("up to 2 run at the same time"), "{two}");
+    assert!(two.contains("background true") && two.contains("interfaces"));
     assert!(!two.contains("one at a time"));
 }
 

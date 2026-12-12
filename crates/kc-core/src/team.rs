@@ -89,9 +89,14 @@ pub fn orchestrator_note(slots: u32) -> String {
     ORCHESTRATOR_NOTE.replace(
         ONE_AT_A_TIME,
         &format!(
-            "Workers share this project folder; up to {slots} run at the same time on the local model. Start \
-             independent pieces that touch different files together (delegate with background true, then wait \
-             on each); a piece that needs another's code waits for it."
+            "Workers share this project folder; up to {slots} run at the same time on the local model, so \
+             plan for that. Split the work into modules with one owner each (for a package: parsing, \
+             evaluation, formatting, the command line, each in its own file with its own tests) and write the \
+             interfaces between them (module, function names, signatures, return values) into .kc/plan.md \
+             before delegating, so pieces can be built side by side against them. Start up to {slots} \
+             pieces that touch different files together: delegate each with background true, then wait on \
+             each id. Only a piece that needs another's finished code waits for it, and one file never has \
+             two workers at once."
         ),
     )
 }
