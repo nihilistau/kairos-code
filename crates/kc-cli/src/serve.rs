@@ -181,6 +181,10 @@ fn room(a: &ServeArgs) -> Result<kc_server::http::Room, Box<dyn std::error::Erro
         },
         kairos_url: (!kairos.is_empty() && kairos != "off").then(|| kairos.to_string()),
         ui_dir,
+        models: kc_server::models::Models {
+            default: a.task.model.profile.clone(),
+            user_dir: kc_config::settings::Settings::user_dir().map(|d| d.join("profiles")),
+        },
     })
 }
 

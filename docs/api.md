@@ -114,6 +114,11 @@ Errors come back as `{"error": "…"}` with 400, 401, 404 or 409.
 | GET | `/v1/desk/sessions/{project}/{id}?limit=` | | `{id, root, profile, modified, active, total, items}`: a session as items (`user`, `assistant`, `reasoning`, `tool`, `tool_end`, `info`, `stop`), the last `limit` (400) of them |
 | GET | `/v1/desk/teams/{team}/agents/{agent}?limit=` | | `{modified, active, total, items}`: the same kind of items from one agent's run log |
 | GET | `/v1/desk/gpu` | | `{available, gpus: [{name, util, mem_used, mem_total, temp, power, power_limit, clock, fan}], time}` from `nvidia-smi`, at most one call per 1.5 s |
+| GET | `/v1/desk/models` | | `{default, user_dir, profiles: [...]}`: every profile as `kc profiles --json` gives it, plus `local`, `thinking`, `notes`, `removable` (it is in `user_dir`), and for local ones `server: {online, models, file}` from the server's `/v1/models` and `/props` |
+| POST | `/v1/desk/models` | `{name, kind, model, base_url?, context?, thinking?, vision?, note?, replace?}` | Writes `<KC_HOME>/profiles/<name>.toml`. `kind` is `openrouter` (key from `OPENROUTER_API_KEY` or `~/.kairos-code/keys/openrouter.txt`) or `local` (no key). A name any profile already has is refused unless `replace` |
+| DELETE | `/v1/desk/models/{name}` | | Removes a profile from `user_dir`; built-in and repo profiles stay |
+| GET | `/v1/desk/models/openrouter` | | `{models: [{id, name, context, in, out, vision, reasoning, tools}]}` from OpenRouter's public model list (no key), prices in $ per million tokens, cached 10 min |
+| POST | `/v1/desk/models/files` | `{dirs: [...]}` | `{folders: [{dir, exists, files: [{path, folder, file, bytes, role, arch, name, size_label, quant, context, split}]}]}`: `.gguf` files up to three folders down, read from their headers. `role` is `model`, `extra part` (a later split part, such as a split-off per-layer embedding table), `vision projector` or `adapter` |
 | any | `/kairos/…` | passed on | whatever the Kairos gateway at `--kairos` (default `http://127.0.0.1:8830`, `off` for none) answers, streamed; 502 if it isn't answering |
 
 **Access.** `kc serve` listens on 127.0.0.1 only, unless `--listen` says otherwise. With `--token` (or

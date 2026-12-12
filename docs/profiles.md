@@ -6,6 +6,15 @@ where the API key comes from, and the sampler and reasoning settings. Every comm
 see, where each one comes from, and whether its key is there; `kc profiles --json` gives the same as one JSON
 array (the key only as `found`, `missing` or `not needed`).
 
+## From the room
+
+Settings > Models in the Kairos room (`kc serve`, `/room/`) lists the same profiles, checks whether each local
+server answers (and which file llama-server loaded), and picks the profile new tasks use; the new-task box
+can pick another for one task. It adds profiles too: from OpenRouter's model list, or for a GGUF file found
+in the model folders you name (the profile points at a server; start the server with that file yourself).
+What it adds goes in `~/.kairos-code/profiles`, so every kc command sees it, and only those can be removed
+there.
+
 ## Where kc looks
 
 For `-P name`, kc looks for `name.toml` in this order, and the first one found wins:
