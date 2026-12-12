@@ -93,7 +93,8 @@ nothing.
   gives `Assets`, `Assets:Bank`, `Assets:Bank:Savings`), in sorted order of the full name, skipping lines
   whose balance is zero. Each line is the balance from `format_amount` right-aligned to 12 characters, two
   spaces, two more spaces per level below the top, then the last segment. Then a line of 12 `-`, then the
-  sum of the top-level balances right-aligned to 12. Lines are joined with `\n`, no trailing newline:
+  sum of the top-level balances right-aligned to 12. Lines are joined with `\n`, no trailing newline (an
+  empty journal's report is just those last two lines):
 
 ```
     1,957.50  Assets

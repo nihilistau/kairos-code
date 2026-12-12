@@ -1103,3 +1103,25 @@ build c6e9fb6. These rows are the ledger task, not the spreadsheet; the arm colu
 - `kc tune` now carries on in the same `--out` folder: runs with a results row are not run again, a folder
   without one is cleared, and a saved edit (`edit-N.json`) is reused.
 - Not yet: any run where the skill is really offered.
+
+## 2026-12-12 — Second `kc tune` run: the skill is loaded; the editor's edit could not be applied
+
+`kc tune … -P qwen4-35b-engine --rounds 1 --runs 2` on Beast, build 3e55ec9, 2 h 15 min, local engine.
+
+| run | task | hidden | requests | generated | wall s | skill loaded |
+|---|---|---|---|---|---|---|
+| r0-train-1 | spreadsheet | 72/75 | 60 (MaxTurns) | 29,857 | 1743 | call 1 |
+| r0-train-2 | spreadsheet | 75/75 | 60 (MaxTurns) | 46,081 | 2694 | call 1 |
+| r0-hold-1 | ledger | 76/84 | 60 (MaxTurns) | 26,547 | 1653 | call 2 |
+| r0-hold-2 | ledger | 82/84 | 41 | 28,847 | 1730 | call 2 |
+
+- With the index in the prompt all four runs loaded the skill at their first or second call, and three then
+  did what it says (NOTES.md, tests, then code).
+- Against the runs that never saw the skill (same model, single arm, 60 turns): spreadsheet 72 and 75
+  against 62, 68 and 69, with more tokens (29.9k and 46.1k against 26.7k to 28.0k); ledger 76 and 82 against
+  84, 84 and 84, also with more tokens. Two runs a side: the skill may help the harder task and cost turns
+  on the easier one, and nothing here is settled.
+- No edit was tested. The editor (the same local model) quoted a step and its continuation line as `find`,
+  and `apply` matched single lines only, twice. `find` may now quote a few consecutive lines, the prompt
+  says to copy the line exactly, and an unusable round is written to `tune.jsonl`.
+- r0-hold-2 printed nothing for an empty journal's report; the spec now says the last two lines are printed.

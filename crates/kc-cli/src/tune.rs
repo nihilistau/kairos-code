@@ -102,24 +102,38 @@ pub fn apply(skill: &str, e: &Edit) -> Result<String, String> {
         return Err("text is empty".into());
     }
     let mut lines: Vec<String> = skill.lines().map(str::to_owned).collect();
-    let at = if e.find.trim().is_empty() {
+    // `find` may quote one line or a few consecutive ones (a step and its continuation): the edit is at
+    // that block.
+    let want: Vec<&str> = e
+        .find
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let at = if want.is_empty() {
         if e.op != "add" {
             return Err("find is empty".into());
         }
         None
     } else {
-        let hits: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.contains(e.find.trim()))
-            .map(|(i, _)| i)
+        let hits: Vec<usize> = (0..(lines.len() + 1).saturating_sub(want.len()))
+            .filter(|&i| {
+                want.iter()
+                    .enumerate()
+                    .all(|(k, w)| lines[i + k].contains(w))
+            })
             .collect();
         match hits.as_slice() {
-            [i] => Some(*i),
-            [] => return Err(format!("no line contains {:?}", e.find)),
+            [i] => Some(*i..*i + want.len()),
+            [] => {
+                return Err(format!(
+                    "no line contains {:?}; quote a line of the skill exactly",
+                    e.find
+                ));
+            }
             _ => {
                 return Err(format!(
-                    "{} lines contain {:?}; quote more of the line",
+                    "{} places match {:?}; quote more of the line",
                     hits.len(),
                     e.find
                 ));
@@ -133,27 +147,31 @@ pub fn apply(skill: &str, e: &Edit) -> Result<String, String> {
     }
     match (e.op.as_str(), at) {
         ("add", None) => lines.extend(new),
-        ("add", Some(i)) => {
-            if lines[i].trim() == "---" && i == 0 {
+        ("add", Some(r)) => {
+            if r.end == 1 && lines[0].trim() == "---" {
                 return Err("can't add inside the front matter's first line".into());
             }
-            lines.splice(i + 1..i + 1, new);
+            lines.splice(r.end..r.end, new);
         }
-        ("delete", Some(i)) | ("replace", Some(i)) if protected(&lines[i]) => {
+        ("delete" | "replace", Some(r)) if lines[r.clone()].iter().any(|l| protected(l)) => {
             return Err("the name line and the --- lines can't be changed".into());
         }
-        ("delete", Some(i)) => {
-            lines.remove(i);
+        ("delete", Some(r)) => {
+            lines.drain(r);
         }
-        ("replace", Some(i)) => {
-            if lines[i].trim_start().starts_with("description:")
-                && !(new.len() == 1 && new[0].trim_start().starts_with("description:"))
+        ("replace", Some(r)) => {
+            if lines[r.clone()]
+                .iter()
+                .any(|l| l.trim_start().starts_with("description:"))
+                && !(r.len() == 1
+                    && new.len() == 1
+                    && new[0].trim_start().starts_with("description:"))
             {
                 return Err(
                     "the description line can only be replaced by one description line".into(),
                 );
             }
-            lines.splice(i..=i, new);
+            lines.splice(r, new);
         }
         _ => unreachable!("checked above"),
     }
@@ -326,8 +344,9 @@ pub fn editor_prompt(skill: &str, runs: &[(Stats, String)], history: &[(Edit, bo
          its fix, a specific action, or an action to avoid. Remove a step that costs work and prevents \
          nothing. If the skill was never loaded, the description line is what to fix. Don't mention this \
          training task's details: the skill must help on other projects.\n\nAnswer with one JSON object and \
-         nothing else:\n{\"op\": \"add\" | \"delete\" | \"replace\", \"find\": \"text of the one line the edit \
-         is at (add: the new text goes after it; empty to append)\", \"text\": \"the new line or lines \
+         nothing else:\n{\"op\": \"add\" | \"delete\" | \"replace\", \"find\": \"the line the edit is at, copied \
+         exactly from the skill (a step that runs over two lines: both lines; add: the new text goes after \
+         it; empty to append)\", \"text\": \"the new line or lines \
          (empty for delete)\", \"why\": \"one sentence\"}\n",
     );
     p
@@ -504,10 +523,13 @@ pub fn tune(a: TuneArgs) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let Some((edit, candidate)) = found else {
-            eprintln!(
-                "round {round}: no usable edit ({})",
-                problem.unwrap_or_default()
-            );
+            let problem = problem.unwrap_or_default();
+            eprintln!("round {round}: no usable edit ({problem})");
+            writeln!(
+                log,
+                "{}",
+                serde_json::json!({"round": round, "kept": false, "unusable": problem})
+            )?;
             continue;
         };
         eprintln!("round {round}: {} {:?} ({})", edit.op, edit.find, edit.why);
@@ -596,6 +618,14 @@ mod tests {
         )
         .unwrap();
         assert!(s.contains("1. Write tests first.\n   Run them after each file.\n2."));
+        // A find that quotes two consecutive lines is one place.
+        let two = edit(
+            "replace",
+            "1. Write tests first.\n   2. Read the spec again.",
+            "1. Test, then read.",
+        );
+        let s = apply(SKILL, &two).unwrap();
+        assert!(s.ends_with("# S\n1. Test, then read.\n"), "{s}");
         let s = apply(SKILL, &edit("delete", "Read the spec again", "")).unwrap();
         assert!(!s.contains("Read the spec"));
         let s = apply(
@@ -617,6 +647,8 @@ mod tests {
             edit("delete", "e", ""),
             edit("replace", "", "x"),
             edit("add", "", "  "),
+            edit("delete", "description:\n# S", ""),
+            edit("replace", "Write tests first.\nNo such second line", "x"),
             edit("replace", "Write tests first", "1. Write tests first."),
             edit("add", "", &"x".repeat(MAX_EDIT + 1)),
         ] {
