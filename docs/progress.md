@@ -1125,3 +1125,32 @@ build c6e9fb6. These rows are the ledger task, not the spreadsheet; the arm colu
   and `apply` matched single lines only, twice. `find` may now quote a few consecutive lines, the prompt
   says to copy the line exactly, and an unusable round is written to `tune.jsonl`.
 - r0-hold-2 printed nothing for an empty journal's report; the spec now says the last two lines are printed.
+
+## 2026-12-12 — `kc tune` end to end on the local engine: two edits tried, none kept
+
+The run above carried on in the same folder (the four baseline runs were reused, as intended) with
+`--rounds 2 --runs 2`, build d384cf8, the ledger spec held at its 3e55ec9 text. 8 more runs, about 5 h;
+7.3 h of engine time for the whole tune. The editor was the same local model.
+
+| | score | generated | requests | wall s |
+|---|---|---|---|---|
+| start, train (spreadsheet) | 98.0% | 37,969 | 60.0 | 2218 |
+| round 1, train | 65.3% | 43,347 | 60.0 | 2854 |
+| round 2, train | 84.7% | 32,700 | 60.0 | 1890 |
+| start, held out (ledger) | 94.0% | 27,697 | 50.5 | 1692 |
+| round 1, held out | 97.0% | 28,078 | 60.0 | 1844 |
+| round 2, held out | 97.6% | 25,689 | 54.5 | 1586 |
+
+- Round 1 added "write each module as one complete file in a single write call". Rejected: held-out tokens
+  +1%, train score down. The model mostly ignored it (28 and 30 edit calls in two of the four runs). One
+  train run's hidden tests were killed at 600 s with 37 finished, so its score counts a slow build as failures.
+- Round 2 replaced the final "read the spec again" step with ticking NOTES.md. Rejected: held-out tokens
+  -7.2%, under the 10% bar, and train score down, most of it one run with broken operator precedence (56/75).
+- The loop works as built: resume, the edit format with multi-line `find`, the gate, the files it leaves.
+  What it shows about tuning on this setup is less encouraging. Spreadsheet scores with one and the same
+  skill ran from 56 to 75 (and 37 with the test timeout); with two runs a side a score drop cannot tell a
+  bad edit from a bad run, and the gate is right to refuse. The editor's reasons cited counts the logs do
+  not bear out ("edits outnumber writes 3:1", "9 reads of the spec"; every run read SPEC.md once). The
+  digest now carries the SPEC.md read count and the prompt says to use only the numbers given.
+- To get an edit accepted or refuted for real this needs 4 or more runs a side, which is a day per round on
+  the 2060, or a cloud profile with `--parallel`.

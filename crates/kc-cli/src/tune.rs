@@ -250,7 +250,7 @@ pub fn keep(
 pub fn digest(log: &str) -> String {
     let mut tools: Vec<(String, u32)> = Vec::new();
     let (mut n, mut first_test, mut skill_at, mut writes_before_test) = (0u32, None, None, 0u32);
-    let (mut repeats, mut errors, mut timeouts) = (0u32, 0u32, 0u32);
+    let (mut repeats, mut errors, mut timeouts, mut spec_reads) = (0u32, 0u32, 0u32, 0u32);
     for line in log.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -267,6 +267,9 @@ pub fn digest(log: &str) -> String {
                 match tools.iter_mut().find(|(t, _)| *t == name) {
                     Some(t) => t.1 += 1,
                     None => tools.push((name.clone(), 1)),
+                }
+                if name == "read" && summary.contains("SPEC.md") {
+                    spec_reads += 1;
                 }
                 if name == "skill" && skill_at.is_none() {
                     skill_at = Some(n);
@@ -295,7 +298,8 @@ pub fn digest(log: &str) -> String {
     let calls: Vec<String> = tools.iter().map(|(t, c)| format!("{t} {c}")).collect();
     format!(
         "{n} tool calls ({}); skill loaded: {}; first test run: {} (after {writes_before_test} writes or edits); \
-         repeated calls pointed out: {repeats}; tool errors: {errors}; commands killed at a timeout: {timeouts}",
+         reads of SPEC.md: {spec_reads}; repeated calls pointed out: {repeats}; tool errors: {errors}; commands \
+         killed at a timeout: {timeouts}",
         calls.join(", "),
         skill_at.map_or("never".into(), |i| format!("call {i}")),
         first_test.map_or("never".into(), |i| format!("call {i}")),
@@ -342,7 +346,7 @@ pub fn editor_prompt(skill: &str, runs: &[(Stats, String)], history: &[(Edit, bo
     p.push_str(
         "\nPropose ONE small edit. What makes a skill useful: a concrete failure or waste seen in runs with \
          its fix, a specific action, or an action to avoid. Remove a step that costs work and prevents \
-         nothing. If the skill was never loaded, the description line is what to fix. Don't mention this \
+         nothing. Base the edit only on the numbers given above; don't cite counts that aren't there. If the skill was never loaded, the description line is what to fix. Don't mention this \
          training task's details: the skill must help on other projects.\n\nAnswer with one JSON object and \
          nothing else:\n{\"op\": \"add\" | \"delete\" | \"replace\", \"find\": \"the line the edit is at, copied \
          exactly from the skill (a step that runs over two lines: both lines; add: the new text goes after \
@@ -715,7 +719,7 @@ mod tests {
             "{d}"
         );
         assert!(
-            d.contains("pointed out: 1; tool errors: 1; commands killed at a timeout: 1"),
+            d.contains("reads of SPEC.md: 1; repeated calls pointed out: 1; tool errors: 1; commands killed at a timeout: 1"),
             "{d}"
         );
     }
