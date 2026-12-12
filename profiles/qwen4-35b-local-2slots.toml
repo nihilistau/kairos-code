@@ -8,6 +8,7 @@ context = 131072
 slots = 2
 quirks = [
   "Two requests at once decode at ~33 tok/s each (~63 together) against ~42 for one alone (IQ2_S, RTX 2060).",
+  "Only pays when the orchestrator runs workers side by side; in the 12-13 team run it didn't, and the smaller MoE cache made it slower.",
 ]
 
 [reasoning]
