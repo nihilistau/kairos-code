@@ -587,6 +587,18 @@ impl Agent {
         self.steer.clone()
     }
 
+    /// Sets the skill and memory section and rebuilds the system prompt with it. Only before the first
+    /// request: afterwards it would change the cached prefix.
+    pub fn cfg_knowledge(&mut self, section: Option<String>) {
+        self.cfg.knowledge = section;
+        self.messages[0] = Message::system(system_prompt(
+            &self.ctx,
+            self.cfg.instructions.as_ref(),
+            self.cfg.knowledge.as_deref(),
+            self.cfg.role_note.as_deref(),
+        ));
+    }
+
     pub fn cfg_meter(&mut self, on: bool) {
         self.cfg.meter = on;
     }

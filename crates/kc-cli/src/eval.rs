@@ -50,6 +50,10 @@ pub struct EvalArgs {
     /// Show the model's reasoning as it streams.
     #[arg(long)]
     pub show_reasoning: bool,
+    /// A skill file (SKILL.md with name and description) put into the run folder's `.kc/skills/`, so the agent
+    /// sees it in its skill index and can load it. Memory and notes stay off. The arm is named `…+skill[name]`.
+    #[arg(long)]
+    pub skill: Option<PathBuf>,
     /// Number of hidden tests, for the percentage (test_hidden.py has 75, some parametrised).
     #[arg(long, default_value_t = 75)]
     pub hidden_total: u32,
@@ -168,6 +172,10 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
         a.team.role_note(),
         false,
     )?;
+    let skill_name = match &a.skill {
+        Some(file) => Some(install_skill(file, &root, &mut agent)?),
+        None => None,
+    };
     let team = if a.team.enabled() {
         let (tx, mut rx) =
             tokio::sync::mpsc::unbounded_channel::<(String, kc_core::agent::Event)>();
@@ -269,6 +277,9 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
         totals.add(used);
         arm = format!("{arm}+plan[{name}]");
     }
+    if let Some(name) = &skill_name {
+        arm = format!("{arm}+skill[{name}]");
+    }
 
     let s = score(&root, &hidden, a.hidden_total)?;
     let peeks = std::fs::read_to_string(&log_path)
@@ -310,6 +321,45 @@ pub async fn eval(a: EvalArgs) -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("warning: dashboard not rebuilt: {e}");
     }
     Ok(())
+}
+
+/// Copies a skill file into the run folder as `.kc/skills/<name>/SKILL.md` and gives the agent the skill
+/// index and the `skill` tool. Returns the skill's name.
+fn install_skill(
+    file: &Path,
+    root: &Path,
+    agent: &mut kc_core::agent::Agent,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let (meta, _) = kc_core::knowledge::front_matter(&text);
+    let name = meta
+        .iter()
+        .find(|(k, _)| k == "name")
+        .map(|(_, v)| v.trim().to_owned())
+        .filter(|n| {
+            !n.is_empty()
+                && n.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+        .ok_or_else(|| {
+            format!(
+                "{}: a skill needs front matter with a simple name",
+                file.display()
+            )
+        })?;
+    let skills = root.join(".kc").join("skills");
+    let dir = skills.join(&name);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("SKILL.md"), &text)?;
+    let (section, tool) = kc_core::knowledge::skills_only(&skills).ok_or_else(|| {
+        format!(
+            "{}: not a usable skill (name and description needed)",
+            file.display()
+        )
+    })?;
+    agent.cfg_knowledge(Some(section));
+    agent.add_tools(&[tool]);
+    Ok(name)
 }
 
 /// The Python that runs the hidden tests. Linux and macOS often have only `python3`; on Windows `python3` can be
