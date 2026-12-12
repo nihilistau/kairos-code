@@ -1154,3 +1154,17 @@ The run above carried on in the same folder (the four baseline runs were reused,
   digest now carries the SPEC.md read count and the prompt says to use only the numbers given.
 - To get an edit accepted or refuted for real this needs 4 or more runs a side, which is a day per round on
   the 2060, or a cloud profile with `--parallel`.
+
+## 2026-12-12 — M14: git and GitHub
+
+- `git` tool: reading commands run without asking (plan mode too), the rest ask; `Shell(git ...)` rules cover
+  it. `github` tool: pull requests, issues, checks, comments and merges for the repository `origin` points
+  at; reads run without asking. Both are offered only in a repository, so eval prompts are unchanged.
+- The room has a Git panel (off the walls by default; in the standard view and the panel menu): branch,
+  ahead/behind, changed files, recent commits and open pull requests per desk project, from `/v1/desk/git`.
+- `/git` in the TUI shows the same summary; `/git ARGS` runs git.
+- Measured: the two schemas add ~1,300 characters to the prefix in a GitHub repository (the built-in tools
+  are ~3,500). Tests: argument splitting, read-only classification, permission verdicts, a real commit and
+  summary, the `github` tool against a stand-in API, `/v1/desk/git`. Against github.com: `pr_list` and
+  `pr_view 36` on this repository gave the list and the merged PR with its body.
+- Not yet: a live session on Beast using them with the local model.

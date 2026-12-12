@@ -89,6 +89,9 @@ The agent's tools:
 - read, write, edit, glob and grep
 - a shell (PowerShell on Windows, bash elsewhere)
 - fetch
+- in a git repository, `git` (reading commands run without asking), and `github` when `origin` is on
+  GitHub: pull requests, issues, CI checks (token from `GH_TOKEN`, `GITHUB_TOKEN`,
+  `~/.kairos-code/keys/github.txt` or `gh auth token`)
 - skill, memory and notes (below)
 - the tools of any MCP server listed in a `.mcp.json`
 
@@ -197,7 +200,7 @@ same task can be scored with and without it.
 | `kc-cli` | the `kc` binary: TUI, `run`, `eval`, `dashboard`, `profiles`, `update` |
 | `kc-core` | the agent loop, permissions, sessions, compaction, subagents, skills and memory |
 | `kc-providers` | OpenAI-compatible, Anthropic and sp-daemon backends; streaming, usage and cost |
-| `kc-tools` | file, search, shell and fetch tools |
+| `kc-tools` | file, search, shell, fetch, git and GitHub tools |
 | `kc-config` | profiles and settings |
 | `kc-mcp` | the MCP client and server |
 | `kc-server` | the task service behind `kc serve` and `kc mcp`, and the room's desk endpoints |

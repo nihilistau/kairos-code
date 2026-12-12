@@ -114,6 +114,7 @@ Errors come back as `{"error": "…"}` with 400, 401, 404 or 409.
 | GET | `/v1/desk/sessions/{project}/{id}?limit=` | | `{id, root, profile, modified, active, total, items}`: a session as items (`user`, `assistant`, `reasoning`, `tool`, `tool_end`, `info`, `stop`), the last `limit` (400) of them |
 | GET | `/v1/desk/teams/{team}/agents/{agent}?limit=` | | `{modified, active, total, items}`: the same kind of items from one agent's run log |
 | GET | `/v1/desk/gpu` | | `{available, gpus: [{name, util, mem_used, mem_total, temp, power, power_limit, clock, fan}], time}` from `nvidia-smi`, at most one call per 1.5 s |
+| GET | `/v1/desk/git?prs=` | | `{projects: [{name, root, repo, prs}]}`: `repo` is `{branch, upstream, ahead, behind, changes: [{code, path}], commits: [{hash, subject, author, time}], remote, github}` or null outside a repository; `prs` is `{items: [{number, title, draft, head, base, author, url, updated}]}` or `{error}` when origin is on GitHub (cached 60 s; `prs=false` skips it), else null |
 | any | `/kairos/…` | passed on | whatever the Kairos gateway at `--kairos` (default `http://127.0.0.1:8830`, `off` for none) answers, streamed; 502 if it isn't answering |
 
 **Access.** `kc serve` listens on 127.0.0.1 only, unless `--listen` says otherwise. With `--token` (or

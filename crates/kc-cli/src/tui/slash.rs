@@ -19,6 +19,7 @@ pub const HELP: &str = "\
 /sessions               this project's saved sessions
 /skills                 skills the agent can load
 /memory                 memory files (project and user)
+/git [ARGS]             branch, changes and recent commits; with ARGS, runs git ARGS (e.g. /git diff --stat)
 /note TEXT              add an entry to the project notebook (.kc/notes.md); /note alone shows it
 /resume N|ID            switch to a saved session
 /clear                  start a new session
@@ -45,6 +46,7 @@ fn needs_idle(cmd: &str) -> bool {
             | "/notes"
             | "/status"
             | "/export"
+            | "/git"
     )
 }
 
@@ -87,6 +89,7 @@ pub fn run(app: &mut App, line: &str) {
         "/think" => think(app, rest),
         "/compact" => app.start(Job::Compact),
         "/status" => status(app),
+        "/git" => git(app, rest),
         "/export" => export(app, rest),
         "/sessions" => {
             let Some(dir) = sessions_dir(&app.root) else {
@@ -333,6 +336,29 @@ fn status(app: &mut App) {
         est,
         a.totals.compactions
     ));
+}
+
+/// `/git` alone: where the repository stands. `/git ARGS`: git itself, run for the person who typed it.
+fn git(app: &mut App, rest: &str) {
+    use kc_tools::git;
+    let t = std::time::Duration::from_secs(30);
+    if rest.is_empty() {
+        match git::summary(&app.root, 5) {
+            Some(v) => app.info(git::summary_text(&v)),
+            None => app.warn(format!("{} is not in a git repository", app.root.display())),
+        }
+        return;
+    }
+    let words = match git::split_args(rest) {
+        Ok(w) => w,
+        Err(e) => return app.warn(e),
+    };
+    let args: Vec<&str> = words.iter().map(String::as_str).collect();
+    match git::run(&app.root, &args, t) {
+        Ok(out) if out.trim().is_empty() => app.info(format!("git {rest}: done")),
+        Ok(out) => app.info(kc_tools::clip(out.trim_end(), 20_000)),
+        Err(e) => app.warn(format!("git {rest}: {e}")),
+    }
 }
 
 fn export(app: &mut App, rest: &str) {

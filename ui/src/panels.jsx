@@ -523,3 +523,56 @@ export function GpuBody() {
     </div>
   )
 }
+
+// The Git wall: each desk project's branch, how far it is from its upstream, what changed, the newest
+// commits and, when its origin is on GitHub, the open pull requests.
+export function GitBody() {
+  const d = useDesk()
+  const data = d.git, error = d.gitErr
+  const [shut, setShut] = useState({})
+  if (error) return <div className="muted">{error}</div>
+  if (!data) return <div className="muted">…</div>
+  return (
+    <div className="plansp gitp">
+      {data.projects.map((p) => {
+        const r = p.repo
+        const ab = r && r.upstream ? [r.ahead && `${r.ahead} ahead`, r.behind && `${r.behind} behind`].filter(Boolean).join(', ') || 'in step' : ''
+        return (
+          <section key={p.name} className={`pp ${shut[p.name] ? 'shut' : ''}`}>
+            <div className="pp-head" onClick={() => setShut({ ...shut, [p.name]: !shut[p.name] })}>
+              <span className="chev">{shut[p.name] ? '▸' : '▾'}</span><b>{p.name}</b>
+              {r ? <span className="tag">{r.branch || 'detached'}</span> : <span className="muted">not a repository</span>}
+              {ab && <span className="muted" title={r.upstream}>{ab}</span>}
+              {r?.github && <a className="muted" href={`https://github.com/${r.github}`} target="_blank" rel="noreferrer">{r.github}</a>}
+            </div>
+            {r && (
+              <div className="git-changes">
+                {r.changes.length === 0 ? <span className="muted">No changes</span> : <span className="muted">{r.changes.length} changed</span>}
+                {r.changes.slice(0, 8).map((c) => <div key={c.path} className="git-file"><code>{c.code}</code> {c.path}</div>)}
+                {r.changes.length > 8 && <div className="muted">and {r.changes.length - 8} more</div>}
+              </div>
+            )}
+            {r?.commits?.length > 0 && (
+              <div className="git-commits">
+                {r.commits.slice(0, 5).map((c) => (
+                  <div key={c.hash} className="pp-task" title={`${c.author} · ${ago(c.time)}`}><code>{c.hash}</code> {c.subject} <em>{ago(c.time)}</em></div>
+                ))}
+              </div>
+            )}
+            {p.prs?.error && <div className="muted" title={p.prs.error}>Pull requests: {p.prs.error.split('. ')[0]}</div>}
+            {p.prs?.items && (
+              <div className="git-prs">
+                {p.prs.items.length === 0 && <span className="muted">No open pull requests</span>}
+                {p.prs.items.slice(0, 6).map((pr) => (
+                  <div key={pr.number} className="pp-task">
+                    <a href={pr.url} target="_blank" rel="noreferrer">#{pr.number}</a> {pr.draft && <span className="tag">draft</span>} {pr.title} <em>{pr.head} · {pr.author}</em>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )
+      })}
+    </div>
+  )
+}

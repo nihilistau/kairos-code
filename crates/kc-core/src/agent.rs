@@ -452,7 +452,10 @@ fn est_tokens(m: &Message) -> u64 {
 
 impl Agent {
     pub fn new(backend: Backend, ctx: Ctx, policy: Policy, cfg: Config, log: RunLog) -> Self {
-        let tools: Vec<Arc<dyn Tool>> = kc_tools::builtin().into_iter().map(Arc::from).collect();
+        let tools: Vec<Arc<dyn Tool>> = kc_tools::builtin_for(&ctx.root)
+            .into_iter()
+            .map(Arc::from)
+            .collect();
         let ctx = Arc::new(ctx);
         let messages = vec![Message::system(system_prompt(
             &ctx,

@@ -38,6 +38,7 @@ export const api = {
   deskPlans: () => json('/v1/desk/plans'),
   deskMail: () => json('/v1/desk/mail'),
   deskGpu: () => json('/v1/desk/gpu'),
+  deskGit: () => json('/v1/desk/git'),
   deskTasks: () => json('/tasks')
     .then((r) => ({ online: true, tasks: (r.tasks || []).slice(0, 20) }))
     .catch((e) => ({ online: false, error: e.message, tasks: [] })),

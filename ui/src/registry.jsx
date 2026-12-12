@@ -1,6 +1,6 @@
 import React from 'react'
 import { useDesk, useTargetInfo } from './store.jsx'
-import { ChatBody, PortraitBody, PlansBody, CodeBody, AgentsBody, GpuBody, SessionsBody, ActivityBody, codeTarget } from './panels.jsx'
+import { ChatBody, PortraitBody, PlansBody, CodeBody, AgentsBody, GpuBody, SessionsBody, ActivityBody, GitBody, codeTarget } from './panels.jsx'
 
 // Every kind of panel. Both views build from this list: the room hangs one of each on its walls, the
 // standard view lays them out in columns (and can have several code windows).
@@ -13,6 +13,7 @@ export const TYPES = [
   { type: 'gpu', title: 'GPU', glow: '#e2685b', slot: 'right-f', about: 'Load, memory, temperature' },
   { type: 'sessions', title: 'Sessions', glow: '#5b9cf5', slot: 'back-r', about: 'Tasks, projects, sessions, teams' },
   { type: 'activity', title: 'Activity', glow: '#d977e6', slot: 'hidden', about: 'What is running and what happened' },
+  { type: 'git', title: 'Git', glow: '#f1502f', slot: 'hidden', about: 'Branches, changes, commits, pull requests' },
 ]
 export const TYPE = Object.fromEntries(TYPES.map((t) => [t.type, t]))
 
@@ -26,6 +27,7 @@ export function PanelBody({ type, panelKey }) {
     case 'gpu': return <GpuBody />
     case 'sessions': return <SessionsBody />
     case 'activity': return <ActivityBody />
+    case 'git': return <GitBody />
     default: return null
   }
 }
@@ -43,6 +45,7 @@ export function usePanelHead(type, panelKey) {
     case 'mail': return { title: 'Agents and mailboxes', status: d.liveTeams.length ? `${d.liveTeams.length} live` : d.mail ? `${d.mail.teams.length} teams` : '', tone: d.liveTeams.length ? 'live' : '' }
     case 'gpu': { const g = d.gpu?.gpus?.[0]; return { title: 'GPU', status: g ? `${Math.round(g.util)}%` : '', tone: g && g.util > 50 ? 'live' : '' } }
     case 'sessions': return { title: 'Sessions', status: d.liveSessions.length + d.running.length ? `${d.liveSessions.length + d.running.length} live` : '', tone: d.liveSessions.length + d.running.length ? 'live' : '' }
+    case 'git': { const n = d.git?.projects?.reduce((a, p) => a + (p.repo?.changes?.length || 0), 0) || 0; return { title: 'Git', status: d.git ? (n ? `${n} changed` : 'clean') : '', tone: n ? 'live' : '' } }
     case 'activity': return { title: 'Activity', status: d.unread ? `${d.unread} new` : '', tone: d.waiting.length ? 'ask' : d.unread ? 'live' : '' }
     default: return { title: type, status: '', tone: '' }
   }
