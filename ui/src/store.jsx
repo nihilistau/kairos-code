@@ -52,6 +52,7 @@ export function DeskProvider({ children }) {
   const [mail, mailErr] = usePoll(api.deskMail, 2500)
   const [tasks, tasksErr] = usePoll(api.deskTasks, 2500, [tick])
   const [gpu, gpuErr] = usePoll(api.deskGpu, 2000)
+  const [git, gitErr] = usePoll(api.deskGit, 10000, [tick])
   const [sessions, sessionsErr] = usePoll(api.deskSessions, 5000, [tick])
 
   // -- Kairos (Shannon's chat) --
@@ -194,7 +195,7 @@ export function DeskProvider({ children }) {
 
   const value = {
     settings, set,
-    plans, plansErr, mail, mailErr, tasks, tasksErr, gpu, gpuErr, sessions, sessionsErr, refresh,
+    plans, plansErr, mail, mailErr, tasks, tasksErr, gpu, gpuErr, git, gitErr, sessions, sessionsErr, refresh,
     kairos,
     targets, open, openNew, setTarget, dropTarget, team, setTeam, agent, setAgent, openTeam, wanted, want,
     notes, toasts, unread, readAll, follow, clearNotes: () => setNotes([]), dismiss: (id) => setToasts((l) => l.filter((x) => x.id !== id)),

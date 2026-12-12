@@ -77,6 +77,10 @@ code { font-family: var(--mono); font-size: .9em; color: var(--accent); }
 .pp-task { color: var(--t2); padding-left: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pp-task.done { color: var(--t3); text-decoration: line-through; }
 .pp-task em { color: var(--t3); font-style: normal; font-size: .85em; }
+.gitp a { color: inherit; }
+.git-changes, .git-commits, .git-prs { font-size: .86em; display: flex; flex-direction: column; gap: .1em; }
+.git-file { color: var(--t2); padding-left: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git-file code, .git-commits code { color: var(--t3); }
 .pp-last { font-size: .78em; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* GPU */

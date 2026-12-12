@@ -77,6 +77,7 @@ A Cargo workspace. Suggested crates — rename or merge as the work shows:
 | M11 | Planner | `kc plan` writes milestone files for a goal; a cloud planner over local workers is measured |
 | M12 | Long jobs, whole output, a meter | Background shell jobs with a log, cut output saved whole, `--meter`; measured on a team eval |
 | M13 | Skills tuned from scored runs | A second benchmark, `kc eval --skill`, and `kc tune`: small skill edits kept only when a held-out task takes less work |
+| M14 | Git and GitHub | `git` and `github` tools with reads that don't ask, a Git panel in the room, `/git` in the TUI |
 
 ### Engine track (parallel)
 

@@ -758,3 +758,29 @@ with a local model that is hours per round, which is why `--parallel` exists for
 one line in, one line out or one line changed, capped at 600 characters, and can't touch the name: a model
 asked to "improve" a file rewrites it, and then nothing says which change mattered. `kc tune` drives `kc
 eval` and `kc ask` as child processes, so a tuning run is ordinary eval runs anyone can inspect.
+
+## 2026-12-12 — git gets its own tool, and its reading commands don't ask
+
+The agent could run git through `shell`, but then `git status` and `git diff` asked like any command, and a
+person either approved every look or wrote a rule broad enough to let `git` do anything. A `git` tool can
+tell reading from changing: a fixed list of subcommands and listing forms counts as reading, any option that
+writes a file or starts a program (`--output`, `-O`, `--ext-diff`, `--exec`) doesn't, and options before the
+subcommand are refused outright. To make that possible the `Tool` trait gained `read_only(args)`, checked
+after deny and ask rules, so a rule still wins. The tool's subject is the `git ...` command line and it
+answers to `Shell` rules as well as `Git`, so rules people already wrote for git through the shell keep
+working. git runs without a shell, so a commit message is one argument whatever it contains.
+
+## 2026-12-12 — GitHub over REST, not `gh`
+
+The `github` tool calls the REST API with reqwest, which kc-tools already uses for `fetch`, rather than
+shelling out to `gh`: `gh` may not be installed, its output is meant for people, and the API answers are
+easy to cut down to what a local model needs (a pull request with its checks, reviews and comments in one
+call). `gh` is still used, if present, as the last place to find a token. Reads of the project's own
+repository run without asking; anything that writes asks, and `pr_create` opens a draft unless told
+otherwise. `KC_GITHUB_API` points it at a stand-in for tests or at GitHub Enterprise.
+
+## 2026-12-12 — git and github are offered only where they apply
+
+Their schemas are about 1,300 characters (~400 tokens) of fixed prefix. They are added only when the project
+is in a git repository, and `github` only when `origin` is on GitHub, so `kc eval` runs (temp folders, no
+repository) and plain folders keep the prefix, and the scores, they had.

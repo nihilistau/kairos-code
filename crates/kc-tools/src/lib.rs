@@ -1,10 +1,13 @@
-//! The agent's tools: read, write, edit, glob, grep, shell, fetch and a todo list.
+//! The agent's tools: read, write, edit, glob, grep, shell, fetch, a todo list, and git and GitHub in a
+//! repository.
 //!
 //! Tools are synchronous (the agent loop runs them on a blocking thread) and return text for the model.
 //! Errors are text too: a failed tool call is information for the model, not a crash.
 
 mod fetch;
 mod fs;
+pub mod git;
+pub mod github;
 pub mod jobs;
 mod search;
 mod shell;
@@ -141,6 +144,11 @@ pub trait Tool: Send + Sync {
             Access::Internal | Access::Mcp | Access::Observe | Access::Operate => None,
         }
     }
+    /// Whether this call only reads, so it runs without asking even though the tool can change things
+    /// (`git status` against `git commit`).
+    fn read_only(&self, _args: &Value) -> bool {
+        false
+    }
     fn run(&self, args: &Value, ctx: &Ctx) -> ToolResult;
 }
 
@@ -157,6 +165,25 @@ pub fn builtin() -> Vec<Box<dyn Tool>> {
         Box::new(fetch::Fetch),
         Box::new(todo::Todo),
     ]
+}
+
+/// The built-in tools for a project in `root`: [`builtin`], plus `git` when `root` is in a git repository
+/// and `github` when its `origin` is on GitHub. Outside a repository the tool list (and so the prompt
+/// prefix) is what it was before.
+pub fn builtin_for(root: &Path) -> Vec<Box<dyn Tool>> {
+    let mut tools = builtin();
+    if git::repo_root(root).is_some() {
+        tools.push(Box::new(git::Git));
+        let origin = git::run(
+            root,
+            &["remote", "get-url", "origin"],
+            Duration::from_secs(10),
+        );
+        if origin.is_ok_and(|u| github::parse_remote(&u).is_some()) {
+            tools.push(Box::new(github::GitHub));
+        }
+    }
+    tools
 }
 
 pub(crate) fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {

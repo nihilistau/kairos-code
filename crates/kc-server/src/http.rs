@@ -18,6 +18,7 @@
 //! | GET | /v1/desk/teams/{team}/agents/{agent}?limit= | what one agent of a team has been doing |
 //! | GET | /v1/desk/models | every profile, the default, and whether each local server answers |
 //! | POST | /v1/desk/models | add a profile: `{"name", "kind": "openrouter"\|"local", "model", "base_url"?, "context"?, "thinking"?, "vision"?, "note"?, "replace"?}` |
+//! | GET | /v1/desk/git | each desk project's branch, changes, commits and open pull requests |
 //! | DELETE | /v1/desk/models/{name} | remove one of the user's own profiles |
 //! | GET | /v1/desk/models/openrouter | OpenRouter's models (cached for 10 minutes) |
 //! | POST | /v1/desk/models/files | `{"dirs": [...]}`: the GGUF files in those folders and what their headers say |
@@ -96,6 +97,7 @@ pub fn router_with(tasks: Arc<Tasks>, token: Option<String>, room: Room) -> Rout
         .route("/v1/desk/plans", get(desk_plans))
         .route("/v1/desk/mail", get(desk_mail))
         .route("/v1/desk/gpu", get(desk_gpu))
+        .route("/v1/desk/git", get(desk_git))
         .route("/v1/desk/sessions", get(desk_sessions))
         .route("/v1/desk/sessions/{project}/{id}", get(desk_transcript))
         .route("/v1/desk/teams/{team}/agents/{agent}", get(desk_agent))
@@ -355,6 +357,20 @@ async fn desk_agent(
         Ok(Some(v)) => Json(v).into_response(),
         _ => not_found("no such agent log".into()),
     }
+}
+
+#[derive(Deserialize)]
+struct GitQuery {
+    prs: Option<bool>,
+}
+
+async fn desk_git(State(app): State<App>, Query(q): Query<GitQuery>) -> Json<Value> {
+    let room = app.room.clone();
+    Json(
+        tokio::task::spawn_blocking(move || crate::repos::repos(&room.desk, q.prs.unwrap_or(true)))
+            .await
+            .unwrap_or_default(),
+    )
 }
 
 async fn desk_gpu() -> Json<Value> {

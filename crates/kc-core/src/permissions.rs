@@ -47,6 +47,9 @@ fn rule_names(tool: &str) -> Vec<String> {
         "write" => &["Edit", "Write"],
         "edit" => &["Edit"],
         "shell" => &["Shell"],
+        // The git tool's subject is a `git ...` command line, so `Shell(git push:*)` rules cover it too.
+        "git" => &["Shell", "Git"],
+        "github" => &["GitHub"],
         "fetch" => &["Fetch"],
         "todo" => &["Todo"],
         "job" => &["Job"],
@@ -84,7 +87,11 @@ impl Policy {
     pub fn check(&self, tool: &dyn Tool, args: &Value) -> Decision {
         let access = tool.access();
         let mode = self.mode();
-        if mode == Mode::Plan && matches!(access, Access::Write | Access::Exec | Access::Operate) {
+        let reads_only = tool.read_only(args);
+        if mode == Mode::Plan
+            && !reads_only
+            && matches!(access, Access::Write | Access::Exec | Access::Operate)
+        {
             return Decision::new(Verdict::Deny, "plan mode is read-only");
         }
         let names = rule_names(tool.name());
@@ -166,6 +173,9 @@ impl Policy {
         }
         if mode == Mode::Bypass {
             return Decision::new(Verdict::Allow, "bypass mode");
+        }
+        if reads_only {
+            return Decision::new(Verdict::Allow, "only reads");
         }
         let inside = subject
             .as_deref()
@@ -424,8 +434,13 @@ mod tests {
     use serde_json::json;
 
     fn tool(name: &str) -> Box<dyn Tool> {
+        let repo: [Box<dyn Tool>; 2] = [
+            Box::new(kc_tools::git::Git),
+            Box::new(kc_tools::github::GitHub),
+        ];
         kc_tools::builtin()
             .into_iter()
+            .chain(repo)
             .find(|t| t.name() == name)
             .unwrap()
     }
@@ -616,6 +631,48 @@ mod tests {
         assert_eq!(v(&p, "edit", json!({"path": "a"})), Verdict::Deny);
         assert_eq!(v(&p, "shell", json!({"command": "ls"})), Verdict::Deny);
         assert_eq!(v(&p, "glob", json!({"pattern": "*"})), Verdict::Allow);
+    }
+
+    #[test]
+    fn git_and_github_reads_run_without_asking() {
+        let p = policy(Mode::Default, &[], &[], &["Shell(git push:*)"]);
+        let git = |a: &str| v(&p, "git", json!({"args": a}));
+        assert_eq!(git("status"), Verdict::Allow);
+        assert_eq!(git("log --oneline -5"), Verdict::Allow);
+        assert_eq!(git("commit -m x"), Verdict::Ask);
+        assert_eq!(git("push origin main"), Verdict::Deny);
+        assert_eq!(git("-c core.pager=x log"), Verdict::Ask);
+        let allowed = policy(Mode::Default, &["Git(git commit:*)"], &[], &[]);
+        assert_eq!(
+            v(&allowed, "git", json!({"args": "commit", "message": "x"})),
+            Verdict::Allow
+        );
+        let gh = |a: Value| v(&p, "github", a);
+        assert_eq!(gh(json!({"op": "pr_view", "number": 1})), Verdict::Allow);
+        assert_eq!(gh(json!({"op": "pr_create", "title": "x"})), Verdict::Ask);
+        let merge = policy(
+            Mode::Default,
+            &["GitHub(pr_create)"],
+            &[],
+            &["GitHub(pr_merge:*)"],
+        );
+        assert_eq!(
+            v(&merge, "github", json!({"op": "pr_create", "title": "x"})),
+            Verdict::Allow
+        );
+        assert_eq!(
+            v(&merge, "github", json!({"op": "pr_merge", "number": 2})),
+            Verdict::Deny
+        );
+        // Plan mode reads the repository but changes nothing.
+        let plan = policy(Mode::Plan, &[], &[], &[]);
+        assert_eq!(v(&plan, "git", json!({"args": "diff"})), Verdict::Allow);
+        assert_eq!(v(&plan, "git", json!({"args": "add ."})), Verdict::Deny);
+        assert_eq!(v(&plan, "github", json!({"op": "pr_list"})), Verdict::Allow);
+        assert_eq!(
+            v(&plan, "github", json!({"op": "pr_comment", "number": 1})),
+            Verdict::Deny
+        );
     }
 
     #[test]

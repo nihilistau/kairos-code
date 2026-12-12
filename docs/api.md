@@ -119,6 +119,7 @@ Errors come back as `{"error": "…"}` with 400, 401, 404 or 409.
 | DELETE | `/v1/desk/models/{name}` | | Removes a profile from `user_dir`; built-in and repo profiles stay |
 | GET | `/v1/desk/models/openrouter` | | `{models: [{id, name, context, in, out, vision, reasoning, tools}]}` from OpenRouter's public model list (no key), prices in $ per million tokens, cached 10 min |
 | POST | `/v1/desk/models/files` | `{dirs: [...]}` | `{folders: [{dir, exists, files: [{path, folder, file, bytes, role, arch, name, size_label, quant, context, split}]}]}`: `.gguf` files up to three folders down, read from their headers. `role` is `model`, `extra part` (a later split part, such as a split-off per-layer embedding table), `vision projector` or `adapter` |
+| GET | `/v1/desk/git?prs=` | | `{projects: [{name, root, repo, prs}]}`: `repo` is `{branch, upstream, ahead, behind, changes: [{code, path}], commits: [{hash, subject, author, time}], remote, github}` or null outside a repository; `prs` is `{items: [{number, title, draft, head, base, author, url, updated}]}` or `{error}` when origin is on GitHub (cached 60 s; `prs=false` skips it), else null |
 | any | `/kairos/…` | passed on | whatever the Kairos gateway at `--kairos` (default `http://127.0.0.1:8830`, `off` for none) answers, streamed; 502 if it isn't answering |
 
 **Access.** `kc serve` listens on 127.0.0.1 only, unless `--listen` says otherwise. With `--token` (or

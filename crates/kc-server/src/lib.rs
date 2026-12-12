@@ -5,6 +5,7 @@
 pub mod desk;
 pub mod http;
 pub mod models;
+pub mod repos;
 pub mod tasks;
 
 use kc_mcp::server::{CallFuture, Handler, ToolSpec};
