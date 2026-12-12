@@ -187,6 +187,7 @@ async fn ask(a: AskArgs) -> Result<(), Box<dyn std::error::Error>> {
         top_p: p.sampler.top_p,
         top_k: p.sampler.top_k,
         min_p: p.sampler.min_p,
+        slot: None,
     };
 
     let cancel = CancellationToken::new();

@@ -1180,3 +1180,29 @@ The run above carried on in the same folder (the four baseline runs were reused,
   summary, the `github` tool against a stand-in API, `/v1/desk/git`. Against github.com: `pr_list` and
   `pr_view 36` on this repository gave the list and the merged PR with its body.
 - Not yet: a live session on Beast using them with the local model.
+
+## 2026-12-13 — Local speed: the IQ2_S on llama-server, n-gram drafting, two slots
+
+- The local default is now `qwen4-35b-local`: the GSQ-RCO IQ2_S quant on llama-server b13024, with
+  `--moe-cache-mib 6656 --spec-type ngram-mod` (flag sweep in `docs/model-notes.md`: 45 tok/s on fresh code,
+  119 on a file rewrite, 384 prefill). The kairos-code-engine server is stopped; its profile stays.
+- Profile `slots` and `qwen4-35b-local-2slots`: team agents take a llama-server slot each, so two can decode
+  at once (62.5 tok/s together against 39 alone in the bench).
+- Team arm, sheet task, default 60/80 turns, one run each:
+
+  | | hidden | edge | wall | requests | generated | prefill s | decode s | decode tok/s |
+  |---|---|---|---|---|---|---|---|---|
+  | engine, IQ4_XS (12-09 to 12-11, six runs) | 21–75 | 26–70 | 5445–34210 s | 142–679 | 87k–531k | 814–4539 | 4450–28592 | 18–20 |
+  | llama-server IQ2_S, one slot (12-13 02:42) | 0 (73*) | 0 | **4543 s** | 219 | 105k | 999 | 3027 | 34.7 |
+  | llama-server IQ2_S, two slots (12-13 04:35) | 74 | 70 | 8966 s | 293 | 182k | 1919 | 6702 | 27.2 |
+
+  \* The one-slot run's `sheet/__init__.py` never exported `format_value`, so the hidden tests failed to
+  import and it scored 0. With that one line added to a copy, 73/75 passed. The code was fine; the
+  orchestrator's final check missed the export.
+- Two slots did not help this run. The orchestrator put every piece in `sheet/__init__.py` and delegated
+  with `background: false` each time, so the workers still ran one at a time. With the second slot the
+  MoE cache shrinks to 5 GB, and decode fell from 34.7 to 27.2 tok/s overall. The run also generated 73% more
+  tokens. The orchestrator kept its own slot (8 handovers, 0 saves), which saves only ~40 s. One slot stays
+  the default; the two-slot profile is there for work that splits across files.
+- Next: a team prompt or plan step that splits the package into modules owned by different workers, so two
+  slots have something to run side by side; more team runs on the one-slot setup to know its score spread.

@@ -49,11 +49,35 @@ Compared with the IQ4_XS above on llama-server b13024 with the same 128k / q8 la
   CPU llama-servers left running for Kairos, its PLE on F:) were the same for both runs.
 - The IQ2_S's first request after loading took 81 s (lazy reads of the n-gram table from C:).
 
-Launch (128k, q8 KV, profile `qwen4-35b-local`):
+Flag sweep, 2026-12-13, one server at a time, agent-shaped prompts (temperature 0.6, seed fixed): "write" is
+1,200 tokens of new code from an 83-token prompt, "edit" is a 2.8k-token Rust file given back with doc
+comments added (1,500 tokens out), "long" is 527 tokens of new code after a 30.8k-token prompt. Decode tok/s,
+prefill tok/s in brackets. Scripts and logs: `eval/runs/speed-bench/` on Beast.
+
+| Flags on top of the launch above | write | edit | long | VRAM |
+|---|---|---|---|---|
+| as above (`--moe-cache-mib 5120`) | 43.8 | 42.0 (316) | 29.1 (311) | 10.2 GB |
+| `--moe-cache-mib 6656` | 43.3 | 43.0 (379) | 29.2 (360) | 11.6 GB |
+| `--spec-type ngram-mod` | 40.9 | **96.5** (306) | 29.0 (303) | 10.1 GB |
+| `--spec-type ngram-map-k` | 39.5 | 43.1 | 28.6 | 10.1 GB |
+| `--moe-cache-cpu-share 0.25` | 34.4 | 34.2 | 25.9 | 10.1 GB |
+| `--moe-cache-mib 6656 --spec-type ngram-mod` | **45.2** | **118.6** (384) | 28.2 (358) | 11.3 GB |
+
+- n-gram drafting (`ngram-mod`) drafts from text already in the context: 1,425 of 1,426 drafted tokens were
+  accepted on the file rewrite, and it costs little when nothing matches. Agents repeat context all the time
+  (edit `find` strings, rewritten files, test output quoted back), so it is on. `ngram-map-k` drafted little.
+- The bigger MoE cache only helps prefill (+15%); it uses the VRAM the 5 GB setting left free.
+- Two slots (`--parallel 2 -c 262144`, 5 GB cache, 11.8 GB VRAM): two 800-token writes at once decode at 33
+  tok/s each, 62.5 together, against 39 for one alone. A long prompt's prefill holds the other slot's decode
+  up, so two long-prompt requests at once gained almost nothing (9.7 vs 9.0 tok/s of output overall).
+
+Launch (128k, q8 KV, profile `qwen4-35b-local`; `serve-iq2s.ps1` in the bench folder does this):
 
 ```
-D:\llama.cpp\b13024-cu124\llama-server.exe -m C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S\Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf --ple C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S\Qwen4-35B-A3B-ngram-Q8_0.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 5120 -c 131072 -ctk q8_0 -ctv q8_0 --parallel 1 --jinja --alias qwen4-35b --port 8080
+D:\llama.cpp\b13024-cu124\llama-server.exe -m C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S\Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf --ple C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S\Qwen4-35B-A3B-ngram-Q8_0.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 6656 -c 131072 -ctk q8_0 -ctv q8_0 --parallel 1 --spec-type ngram-mod --jinja --alias qwen4-35b --port 8080 --slot-save-path D:/Files/kc-slots
 ```
+
+Two slots (profile `qwen4-35b-local-2slots`): the same with `--moe-cache-mib 5120 -c 262144 --parallel 2`.
 
 ## As a coding agent
 

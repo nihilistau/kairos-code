@@ -716,6 +716,7 @@ impl Agent {
             top_p: self.cfg.top_p,
             top_k: self.cfg.top_k,
             min_p: self.cfg.min_p,
+            slot: None,
         }
     }
 
@@ -840,6 +841,7 @@ impl Agent {
                 .max_tokens
                 .map(|m| m.min(u32::try_from(room).unwrap_or(u32::MAX)));
             let slot = self.take_slot().await;
+            req.slot = slot.as_ref().and_then(|g| g.slot);
             if let Some(n) = self.slot_notice.take() {
                 self.log.write("warning", json!({"text": n}));
                 on(Event::Warning(n));
@@ -946,6 +948,7 @@ impl Agent {
         req.messages.push(Message::user(prompt));
         req.max_tokens = Some(SUMMARY_MAX.min(u32::try_from(room).unwrap_or(u32::MAX)));
         let slot = self.take_slot().await;
+        req.slot = slot.as_ref().and_then(|g| g.slot);
         let c = self.backend.chat(&req, &mut |_| {}, cancel).await.ok()?;
         drop(slot);
         self.account(0, &c, on);
@@ -975,6 +978,7 @@ impl Agent {
         let room = u64::from(self.cfg.context).saturating_sub(before + 300);
         req.max_tokens = Some(SUMMARY_MAX.min(u32::try_from(room).unwrap_or(u32::MAX)));
         let slot = self.take_slot().await;
+        req.slot = slot.as_ref().and_then(|g| g.slot);
         let c = self.backend.chat(&req, &mut |_| {}, cancel).await?;
         drop(slot);
         self.account(0, &c, on);

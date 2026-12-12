@@ -784,3 +784,23 @@ otherwise. `KC_GITHUB_API` points it at a stand-in for tests or at GitHub Enterp
 Their schemas are about 1,300 characters (~400 tokens) of fixed prefix. They are added only when the project
 is in a git repository, and `github` only when `origin` is on GitHub, so `kc eval` runs (temp folders, no
 repository) and plain folders keep the prefix, and the scores, they had.
+
+## 2026-12-13 — The local default moves to llama-server with the IQ2_S quant
+
+kairos-code-engine has no kernels for the IQ1/IQ2/IQ3 tensors the GSQ-RCO IQ2_S quant uses, and on
+llama-server that quant decodes at ~42 tok/s against ~24 for the IQ4_XS (and the engine's ~36 at its best),
+so the default profile is now `qwen4-35b-local` (llama-server on :8080) instead of `qwen4-35b-engine`. The
+engine profile stays for when the engine is started. The server runs `--spec-type ngram-mod`: drafting from
+the context costs ~5% on fresh text and more than doubles decode when the model repeats what it has read,
+which a coding agent does a lot.
+
+## 2026-12-13 — Team agents can share more than one llama-server slot
+
+Team workers on the local model ran one at a time on one slot, so a team run's wall time was the sum of its
+workers'. llama-server with `--parallel 2` decodes two requests together at ~1.6x the output rate of one, on
+the same GPU. A profile's `slots` says how many slots its server runs; the slot manager then hands each
+request a slot (`id_slot`), sends an agent back to the slot that still holds its KV, and otherwise takes an
+empty slot, then one whose agent has finished, then the least recently used, parking whatever KV was there.
+With one slot nothing changes, requests included, so eval prefixes stay the same. With two, the orchestrator
+is told that two workers can run at once on pieces with different files; whether it splits work that way is
+up to it.

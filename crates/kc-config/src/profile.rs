@@ -57,6 +57,14 @@ pub struct Profile {
     /// The model reads images, so it can answer `desktop_look` itself when no `--vision` profile is given.
     #[serde(default)]
     pub vision: bool,
+    /// Slots the llama-server runs (`--parallel`). With more than one, team agents take a slot each and
+    /// up to this many requests run at once.
+    #[serde(default = "one")]
+    pub slots: u32,
+}
+
+fn one() -> u32 {
+    1
 }
 
 /// What an `openai-compat` server understands beyond the base API.
@@ -200,6 +208,10 @@ pub const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../profiles/qwen4-35b-local-anthropic.toml"),
     ),
     (
+        "qwen4-35b-local-2slots",
+        include_str!("../../../profiles/qwen4-35b-local-2slots.toml"),
+    ),
+    (
         "qwen4-35b-local",
         include_str!("../../../profiles/qwen4-35b-local.toml"),
     ),
@@ -207,7 +219,7 @@ pub const BUILT_IN: &[(&str, &str)] = &[
 
 /// The profile kc uses when neither `-P` nor `$KC_PROFILE` names one: the local model on
 /// kairos-code-engine. `qwen4-35b-local` (llama-server) is the fallback.
-pub const DEFAULT: &str = "qwen4-35b-engine";
+pub const DEFAULT: &str = "qwen4-35b-local";
 
 /// A profile by path or name: from disk when [`find`] finds it, else built in.
 pub fn named(name_or_path: &str) -> Result<Profile, ProfileError> {

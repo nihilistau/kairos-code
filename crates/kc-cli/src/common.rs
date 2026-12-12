@@ -406,7 +406,15 @@ impl TeamArgs {
 
     pub fn role_note(&self) -> Option<String> {
         self.enabled()
-            .then(|| kc_core::team::ORCHESTRATOR_NOTE.to_owned())
+            .then(|| kc_core::team::orchestrator_note(self.worker_slots()))
+    }
+
+    /// Slots on the workers' server (the worker profile's `slots`); 1 for a harness or an unknown name.
+    fn worker_slots(&self) -> u32 {
+        self.worker
+            .as_deref()
+            .and_then(|w| profile::named(w).ok())
+            .map_or(1, |p| p.slots)
     }
 
     /// Makes `agent` the orchestrator of a new team whose files go in `dir`. None when orchestration is off.
@@ -464,7 +472,9 @@ impl TeamArgs {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "team".into());
-        let slots = Arc::new(kc_core::slots::SlotRegistry::new(&tag, !self.no_park));
+        let slots = Arc::new(
+            kc_core::slots::SlotRegistry::new(&tag, !self.no_park).with_slots(self.worker_slots()),
+        );
         let spend = Arc::new(kc_core::agent::Spend {
             cap: self.max_spend,
             ..Default::default()
