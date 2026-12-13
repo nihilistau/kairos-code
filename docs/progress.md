@@ -1206,3 +1206,26 @@ The run above carried on in the same folder (the four baseline runs were reused,
   the default; the two-slot profile is there for work that splits across files.
 - Next: a team prompt or plan step that splits the package into modules owned by different workers, so two
   slots have something to run side by side; more team runs on the one-slot setup to know its score spread.
+
+## 2026-12-13 — Team workers side by side on two slots
+
+- With more than one slot, the orchestrator note now asks for modules with one owner each, the interfaces
+  between them written into `.kc/plan.md` first, and pieces on different files started together with
+  `background: true`. With one slot the note is unchanged.
+- Team arm on `qwen4-35b-local-2slots`, build 77daab9, one run: **74/75 hidden, 69/74 edge, 3109 s (52 min)**,
+  176 requests, 62k generated. The orchestrator wrote the plan, then delegated four pieces in the background
+  (`model.py`; `formula.py` with `display.py`; `cli.py` with `__main__.py`; `tests/test_perf.py`), then one
+  foreground fix. The llama-server log shows both slots busy at once for 1,102 s of the 3,112 s, and 3,981
+  slot-seconds of work in that time (1.28x). 12 handovers, 5 saves (11 s), 4 restores (7 s).
+
+  | team run, IQ2_S | hidden | edge | wall | requests | generated |
+  |---|---|---|---|---|---|
+  | one slot (02:42) | 0 (73*) | 0 | 4543 s | 219 | 105k |
+  | two slots, old note (04:35) | 74 | 70 | 8966 s | 293 | 182k |
+  | two slots, side by side (08:36) | 74 | 69 | **3109 s** | 176 | 62k |
+
+  \* missing export, see the entry above.
+- One run each, and team runs vary a lot run to run (the old note's two-slot run generated 3x the tokens of
+  this one), so the wall times rank nothing for certain. What the run does show: with the new note the
+  orchestrator splits the work and both slots run at once, which the old note never got it to do.
+- Next: more two-slot team runs to see the spread; whether the room's team tasks should default to two slots.
