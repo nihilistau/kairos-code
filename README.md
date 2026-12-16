@@ -99,6 +99,13 @@ For the OpenRouter profiles, put the key in `~/.kairos-code/keys/openrouter.txt`
 `KC_PROFILE`. Any server that speaks the OpenAI chat API (LM Studio, vLLM, llama-server) or the Anthropic
 Messages API works through a profile of your own. `docs/profiles.md` covers every field.
 
+On Windows, `kc-start.ps1` (or `kc-start.bat`) starts the local model server with the settings measured
+best on the RTX 2060, waits for it and warms it up, then runs kc with the matching profile. `-Slots 2` starts
+two slots, `-Engine` starts kairos-code-engine with `--cpu-experts 10` instead, `-ServerOnly` stops after the
+server, `-Stop` stops it, and anything else goes to kc (`.\kc-start.ps1 room`). It never leaves two model
+servers running. The model paths are this machine's; the script header lists the environment variables that
+change them.
+
 Check that the model answers:
 
 ```powershell
