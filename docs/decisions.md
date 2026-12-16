@@ -804,3 +804,15 @@ empty slot, then one whose agent has finished, then the least recently used, par
 With one slot nothing changes, requests included, so eval prefixes stay the same. With two, the orchestrator
 is told that two workers can run at once on pieces with different files; whether it splits work that way is
 up to it.
+
+## 2026-12-16 — Reasoning stays out of history by default
+
+A review asked whether dropping reasoning (`keep_reasoning: false`) breaks the prefix cache. Not much.
+Earlier turns render the same way on every request (`<think></think>` with no reasoning), so on llama-server,
+whose slot holds the generated tokens, the next prompt diverges only at the newest assistant turn: a few
+hundred tokens re-prefilled. `qwen4 serve` saves its KV at the end of the prompt, before the reply
+(`run_job`), and the next prompt starts with that whole prompt, so it misses nothing. Keeping reasoning would
+save that one turn and cost all old reasoning in every later prompt, more compactions (each a full
+re-prefill), and different eval prefixes; the Anthropic API would also reject thinking blocks sent back
+without their signature. So the default stays off. When it is on, the token estimate counts reasoning, so
+the compaction threshold includes it, and compaction drops reasoning from every kept turn except the newest.

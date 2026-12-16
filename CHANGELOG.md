@@ -9,6 +9,9 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+- **Kept reasoning counts toward compaction.** With `keep_reasoning` on, the compaction threshold counts
+  reasoning tokens, and compaction drops reasoning from every kept turn except the newest. The default is
+  still off.
 - **`kc tune` (M13).** Tunes one skill file from scored runs: an editor model sees how runs of a train task
   went and proposes one small edit; it is kept only if runs of a held-out task generate at least 10% fewer
   tokens with no drop in score on either task. A tuning run that is killed carries on from the same

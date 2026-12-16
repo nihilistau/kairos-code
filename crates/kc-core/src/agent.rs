@@ -40,7 +40,9 @@ pub struct Config {
     /// The model's context window; the run compacts or stops before overflowing it.
     pub context: u32,
     /// Send earlier turns' reasoning back to the model. Off by default: it was two thirds of the context
-    /// in the first benchmark run, and dropping it only costs re-prefilling the newest turn.
+    /// in the first benchmark run, and dropping it only costs re-prefilling the newest turn on llama-server
+    /// (`qwen4 serve` caches the prompt, not the reply, so it costs nothing there). When on, compaction
+    /// drops it from every kept turn but the newest.
     pub keep_reasoning: bool,
     /// Compact when the next prompt would pass this fraction of the context. 0 turns compaction off.
     pub compact_at: f32,
@@ -443,11 +445,26 @@ pub fn system_prompt(
 /// Approximate tokens of a message, at 3 characters a token (on the high side for code and logs).
 fn est_tokens(m: &Message) -> u64 {
     let chars = m.content.len()
+        + m.reasoning.as_deref().map_or(0, str::len)
         + m.tool_calls
             .iter()
             .map(|c| c.name.len() + c.arguments.to_string().len())
             .sum::<usize>();
     (chars as u64).div_ceil(3)
+}
+
+/// With `keep_reasoning` on, compaction drops reasoning from every assistant turn in the kept tail but
+/// the newest. Compaction rewrites the prefix anyway, so this is the one place it costs no extra miss.
+fn fold_tail_reasoning(tail: &mut [Message]) {
+    let Some(last) = tail.iter().rposition(|m| m.role == Role::Assistant) else {
+        return;
+    };
+    for m in tail[..last]
+        .iter_mut()
+        .filter(|m| m.role == Role::Assistant)
+    {
+        m.reasoning = None;
+    }
 }
 
 impl Agent {
@@ -1014,7 +1031,8 @@ impl Agent {
         {
             start = start.min(last.max(1));
         }
-        let tail: Vec<Message> = self.messages[start..].to_vec();
+        let mut tail: Vec<Message> = self.messages[start..].to_vec();
+        fold_tail_reasoning(&mut tail);
         let task_in_tail = tail.iter().any(|m| {
             m.role == Role::User
                 && !m.content.is_empty()
@@ -1492,6 +1510,28 @@ pub fn summarize(name: &str, args: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn message_token_estimate_counts_reasoning() {
+        let mut m = Message::new(Role::Assistant, "abcd");
+        assert_eq!(est_tokens(&m), 2);
+        m.reasoning = Some("abcdef".into());
+        assert_eq!(est_tokens(&m), 4);
+    }
+
+    #[test]
+    fn compaction_tail_keeps_only_the_newest_reasoning() {
+        let mut tail = vec![
+            Message::new(Role::Assistant, "a"),
+            Message::tool_result("1", "r"),
+            Message::new(Role::Assistant, "b"),
+        ];
+        tail[0].reasoning = Some("old".into());
+        tail[2].reasoning = Some("new".into());
+        fold_tail_reasoning(&mut tail);
+        assert_eq!(tail[0].reasoning, None);
+        assert_eq!(tail[2].reasoning.as_deref(), Some("new"));
+    }
 
     #[test]
     fn cycle_period_finds_the_shortest_circle() {

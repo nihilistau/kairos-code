@@ -404,6 +404,148 @@ async fn compaction_replaces_history_and_session_replays_it() {
     assert_eq!(d.messages, a.messages);
 }
 
+fn with_reasoning(why: &str, call: String) -> String {
+    chunk(json!({"reasoning_content": why}), None) + &call
+}
+
+#[tokio::test]
+async fn kept_reasoning_stays_in_history_across_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "two\n").unwrap();
+    let read = |path: &str, why: &str, prompt: u64, cached: u64| {
+        with_reasoning(
+            why,
+            tool_call("read", json!({"path": path}), prompt, cached),
+        )
+    };
+    let (url, seen) = serve(vec![
+        read("a.txt", "look at a", 900, 0),
+        read("b.txt", "look at b", 1000, 900),
+        with_reasoning("finished", answer("Done.", 1100, 1000)),
+    ])
+    .await;
+    let mut a = agent(url, dir.path(), Mode::Default, &[], RunLog::none());
+    a.config_mut().reasoning = ReasoningControl {
+        enabled: true,
+        budget: Some(64),
+    };
+    a.config_mut().keep_reasoning = true;
+    let stop = a
+        .run("Read both files.", &mut |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::Done);
+    let seen = seen.lock().unwrap();
+    assert!(seen.len() >= 3, "{}", seen.len());
+    for w in seen.windows(2) {
+        let (prev, next) = (
+            w[0]["messages"].as_array().unwrap(),
+            w[1]["messages"].as_array().unwrap(),
+        );
+        assert_eq!(&next[..prev.len()], prev, "history was rewritten");
+    }
+    assert_eq!(
+        seen[0]["chat_template_kwargs"]["enable_thinking"],
+        json!(true)
+    );
+    let asst = |req: usize, n: usize| {
+        seen[req]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "assistant")
+            .nth(n)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(asst(1, 0)["reasoning_content"], "look at a");
+    assert_eq!(asst(2, 0)["reasoning_content"], "look at a");
+    assert_eq!(asst(2, 1)["reasoning_content"], "look at b");
+}
+
+#[tokio::test]
+async fn compaction_keeps_the_newest_kept_reasoning_only() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "two\n").unwrap();
+    let read = |path: &str, why: &str, prompt: u64, cached: u64| {
+        with_reasoning(
+            why,
+            tool_call("read", json!({"path": path}), prompt, cached),
+        )
+    };
+    let (url, seen) = serve(vec![
+        read("a.txt", "look first", 400, 0),
+        read("b.txt", "look again", 15_000, 400),
+        answer("SUMMARY: read both files.", 15_100, 15_000),
+        answer("Done.", 800, 0),
+    ])
+    .await;
+    let mut a = agent_sized(
+        url,
+        dir.path(),
+        Mode::Default,
+        &[],
+        RunLog::none(),
+        20_000,
+        1000,
+    );
+    a.config_mut().compact_at = 0.5;
+    a.config_mut().reasoning = ReasoningControl {
+        enabled: true,
+        budget: Some(32),
+    };
+    a.config_mut().keep_reasoning = true;
+    let mut compacted = false;
+    let stop = a
+        .run(
+            "Read both files.",
+            &mut |e| {
+                if let Event::Compacted { .. } = e {
+                    compacted = true
+                }
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::Done);
+    assert!(compacted);
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.len(),
+        4,
+        "expected the two reads, the summary, then the answer"
+    );
+    // Up to the summary request the history is still append-only, reasoning included.
+    for w in seen[..3].windows(2) {
+        let (prev, next) = (
+            w[0]["messages"].as_array().unwrap(),
+            w[1]["messages"].as_array().unwrap(),
+        );
+        assert_eq!(
+            &next[..prev.len()],
+            prev,
+            "history was rewritten before compaction"
+        );
+    }
+    let summary = seen[2]["messages"].as_array().unwrap();
+    let reasoned: Vec<_> = summary
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .map(|m| m["reasoning_content"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasoned, ["look first", "look again"]);
+    let after = seen[3]["messages"].as_array().unwrap();
+    let kept: Vec<_> = after
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .map(|m| m.get("reasoning_content").and_then(Value::as_str))
+        .collect();
+    assert_eq!(kept, [None, Some("look again")]);
+}
+
 #[tokio::test]
 async fn plan_mode_turns_think() {
     let dir = tempfile::tempdir().unwrap();
