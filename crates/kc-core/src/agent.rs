@@ -39,9 +39,10 @@ pub struct Config {
     pub min_p: Option<f32>,
     /// The model's context window; the run compacts or stops before overflowing it.
     pub context: u32,
-    /// Send earlier turns' reasoning back so the next request re-renders those turns unchanged.
-    /// On by default. Compaction drops it from every kept turn but the newest, which bounds the context.
-    /// Off: the newest turn is re-prefilled, and history stays smaller.
+    /// Send earlier turns' reasoning back to the model. Off by default: it was two thirds of the context
+    /// in the first benchmark run, and dropping it only costs re-prefilling the newest turn on llama-server
+    /// (`qwen4 serve` caches the prompt, not the reply, so it costs nothing there). When on, compaction
+    /// drops it from every kept turn but the newest.
     pub keep_reasoning: bool,
     /// Compact when the next prompt would pass this fraction of the context. 0 turns compaction off.
     pub compact_at: f32,
@@ -105,7 +106,7 @@ impl Default for Config {
             top_k: None,
             min_p: None,
             context: 32768,
-            keep_reasoning: true,
+            keep_reasoning: false,
             compact_at: DEFAULT_COMPACT_AT,
             instructions: None,
             knowledge: None,
@@ -452,10 +453,8 @@ fn est_tokens(m: &Message) -> u64 {
     (chars as u64).div_ceil(3)
 }
 
-/// Compaction rewrites the prefix, so reasoning older than the newest assistant turn in the kept tail
-/// is dropped there. Until then every turn's reasoning stays: the Qwen template renders whatever
-/// `reasoning_content` it is given, and deleting an earlier block makes the next prompt miss the cache
-/// from that block on.
+/// With `keep_reasoning` on, compaction drops reasoning from every assistant turn in the kept tail but
+/// the newest. Compaction rewrites the prefix anyway, so this is the one place it costs no extra miss.
 fn fold_tail_reasoning(tail: &mut [Message]) {
     let Some(last) = tail.iter().rposition(|m| m.role == Role::Assistant) else {
         return;
@@ -870,7 +869,6 @@ impl Agent {
             self.account(*turns, &c, on);
             let finish = c.finish;
             let mut kept = c.message.clone();
-            // Dropping it here re-renders this turn without the reasoning the server just generated.
             if !self.cfg.keep_reasoning {
                 kept.reasoning = None;
             }

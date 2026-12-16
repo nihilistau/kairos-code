@@ -409,7 +409,7 @@ fn with_reasoning(why: &str, call: String) -> String {
 }
 
 #[tokio::test]
-async fn reasoning_stays_in_history_across_turns() {
+async fn kept_reasoning_stays_in_history_across_turns() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
     std::fs::write(dir.path().join("b.txt"), "two\n").unwrap();
@@ -430,6 +430,7 @@ async fn reasoning_stays_in_history_across_turns() {
         enabled: true,
         budget: Some(64),
     };
+    a.config_mut().keep_reasoning = true;
     let stop = a
         .run("Read both files.", &mut |_| {}, &CancellationToken::new())
         .await
@@ -464,7 +465,7 @@ async fn reasoning_stays_in_history_across_turns() {
 }
 
 #[tokio::test]
-async fn compaction_keeps_the_newest_reasoning_only() {
+async fn compaction_keeps_the_newest_kept_reasoning_only() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
     std::fs::write(dir.path().join("b.txt"), "two\n").unwrap();
@@ -495,6 +496,7 @@ async fn compaction_keeps_the_newest_reasoning_only() {
         enabled: true,
         budget: Some(32),
     };
+    a.config_mut().keep_reasoning = true;
     let mut compacted = false;
     let stop = a
         .run(

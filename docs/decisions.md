@@ -805,21 +805,14 @@ With one slot nothing changes, requests included, so eval prefixes stay the same
 is told that two workers can run at once on pieces with different files; whether it splits work that way is
 up to it.
 
-## 2026-12-16 — Reasoning stays in history until compaction
+## 2026-12-16 — Reasoning stays out of history by default
 
-`keep_reasoning` was off because the first OpenRouter eval sent every earlier turn's reasoning back and two
-thirds of a 215k prompt was old thoughts, before compaction existed. Qwen4's renderer (`qwen4 serve`'s
-`chat.rs`, the port of the GGUF Jinja llama-server applies) puts `<think>{reasoning}</think>` on every
-assistant message that has `reasoning_content`, and `<think></think>` when the field is absent. Older turns
-stay in the render: the stock Qwen3 rule that strips turns from before the last user message is not in this
-template, and in a tool loop that last user message is the task, so those turns are rendered either way.
-llama-server's slot holds the generated tokens, so a later prompt that omits the reasoning diverges at that
-`<think>` block. `qwen4 serve` saves the KV at the end of the rendered prefix, before the generation prompt,
-and reuses it only when the next prefix starts with the whole saved token list, so taking a reasoning block
-back out of a turn that was already sent misses the cache from there on. Reasoning stays in history again,
-which keeps each request a byte-for-byte prefix of the next; the flag still turns that off. Compaction is
-still the one rewrite: it drops reasoning from every kept turn except the newest, and the token estimate
-counts reasoning so the threshold includes it. llama-server and OpenRouter already send `reasoning_content`
-/ `reasoning` when the message has it. The Anthropic path now sends a thinking block, which llama-server
-and `qwen4 serve` turn back into `reasoning_content`. The official API's signature is not what we store.
-The generic OpenAI dialect has nowhere to put the field.
+A review asked whether dropping reasoning (`keep_reasoning: false`) breaks the prefix cache. Not much.
+Earlier turns render the same way on every request (`<think></think>` with no reasoning), so on llama-server,
+whose slot holds the generated tokens, the next prompt diverges only at the newest assistant turn: a few
+hundred tokens re-prefilled. `qwen4 serve` saves its KV at the end of the prompt, before the reply
+(`run_job`), and the next prompt starts with that whole prompt, so it misses nothing. Keeping reasoning would
+save that one turn and cost all old reasoning in every later prompt, more compactions (each a full
+re-prefill), and different eval prefixes; the Anthropic API would also reject thinking blocks sent back
+without their signature. So the default stays off. When it is on, the token estimate counts reasoning, so
+the compaction threshold includes it, and compaction drops reasoning from every kept turn except the newest.
