@@ -259,3 +259,5 @@ same task can be scored with and without it.
 
 The engine track (a fork of kairos-engine tuned for this model) is in
 [kairos-code-engine](https://github.com/nihilistau/kairos-code-engine).
+It beat llama.cpp b13024 on every row of its bench in December 2026. llama.cpp v1.2.0 is ahead again on the
+same RTX 2060 (44.5 against 36.5 tok/s decode at 32k, IQ4_XS), so kc's default stays on llama-server.
