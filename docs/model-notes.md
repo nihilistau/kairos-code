@@ -74,10 +74,28 @@ prefill tok/s in brackets. Scripts and logs: `eval/runs/speed-bench/` on Beast.
 Launch (128k, q8 KV, profile `qwen4-35b-local`; `serve-iq2s.ps1` in the bench folder does this):
 
 ```
-D:\llama.cpp\b13024-cu124\llama-server.exe -m C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S\Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf --ple C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S\Qwen4-35B-A3B-ngram-Q8_0.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 6656 -c 131072 -ctk q8_0 -ctv q8_0 --parallel 1 --spec-type ngram-mod --jinja --alias qwen4-35b --port 8080 --slot-save-path D:/Files/kc-slots
+D:\llama.cpp\b13368-cu124\llama-server.exe -m C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S\Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf --ple C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S\Qwen4-35B-A3B-ngram-Q8_0.gguf --load-mode dio --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 6656 -c 131072 -ctk q8_0 -ctv q8_0 --parallel 1 --spec-type ngram-mod --jinja --alias qwen4-35b --port 8080 --slot-save-path D:/Files/kc-slots
 ```
 
 Two slots (profile `qwen4-35b-local-2slots`): the same with `--moe-cache-mib 5120 -c 262144 --parallel 2`.
+
+Since 2026-12-16 this runs llama.cpp b13368 (v1.2.0) with `--load-mode dio`: experts are read with direct I/O
+instead of through Windows memory-mapping, which stopped them being evicted and re-read when RAM is nearly full.
+IQ2_S: 49.4 tok/s decode on short prompts, 45.3 after a 3.3k-token prompt, prefill 479 tok/s, 11.3 GB VRAM.
+
+First request after a start, 4k-token prompt + 300 tokens out, 2026-12-16 with ~10 GB RAM free:
+
+| Before it | Wall | Prefill |
+|---|---|---|
+| nothing (cold) | 21.8 s | 272 tok/s |
+| 1-token "hi" | 21.0 s | 288 tok/s |
+| 64-token reply to a short prompt | 20.9 s | 290 tok/s |
+| the same 4k request (warm) | 17.9 s | 377 tok/s |
+
+With the model files in Windows' file cache the first request costs only ~4 s extra. With 1–2 GB free (files not
+cached) it took 64 s, so `serve-iq2s.ps1` waits for `/health` and sends the 64-token warm-up before returning
+(`-NoWarm` skips it; the result goes to `<log>.warm`). kc itself sets only a 10 s connect timeout on model
+requests, never a read timeout, so a slow first request is slow but can't fail.
 
 ## As a coding agent
 
