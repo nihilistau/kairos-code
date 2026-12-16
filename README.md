@@ -259,5 +259,6 @@ same task can be scored with and without it.
 
 The engine track (a fork of kairos-engine tuned for this model) is in
 [kairos-code-engine](https://github.com/nihilistau/kairos-code-engine).
-It beat llama.cpp b13024 on every row of its bench in December 2026. llama.cpp v1.2.0 is ahead again on the
-same RTX 2060 (44.5 against 36.5 tok/s decode at 32k, IQ4_XS), so kc's default stays on llama-server.
+On the same RTX 2060 and IQ4_XS quant, with `--cpu-experts 10` it decodes at 42.0 tok/s at 128k and 41.8 at
+256k, ahead of llama.cpp v1.2.0 (40.4 and 40.6), and 42.4 at 32k, behind it (44.5). kc's default stays on
+llama-server for now, because the engine can't load the faster IQ2_S quant yet.
