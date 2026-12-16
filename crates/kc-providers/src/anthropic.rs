@@ -152,6 +152,11 @@ fn blocks(m: &Message) -> (&'static str, Vec<Value>) {
         ),
         Role::Assistant => {
             let mut v = Vec::new();
+            // llama-server and qwen4 serve turn this back into `reasoning_content` and re-render
+            // `<think>…</think>`. Without it the next prompt diverges at this turn.
+            if let Some(r) = &m.reasoning {
+                v.push(json!({"type": "thinking", "thinking": r, "signature": ""}));
+            }
             if !m.content.is_empty() {
                 v.push(json!({"type": "text", "text": m.content}));
             }
@@ -397,5 +402,34 @@ mod tests {
         assert_eq!(b["thinking"]["budget_tokens"], 1024);
         assert_eq!(b["max_tokens"], 1024 + 4096);
         assert!(b.get("temperature").is_none());
+    }
+
+    #[test]
+    fn reasoning_is_a_thinking_block_ahead_of_the_text() {
+        let a = Anthropic {
+            http: reqwest::Client::new(),
+            base_url: "http://127.0.0.1:8080".into(),
+            model: "m".into(),
+            key: None,
+        };
+        let mut asst = Message::new(Role::Assistant, "done");
+        asst.reasoning = Some("look".into());
+        asst.tool_calls = vec![ToolCall {
+            id: "t1".into(),
+            name: "read".into(),
+            arguments: json!({}),
+        }];
+        let b = a.body(&ChatRequest {
+            messages: vec![Message::user("go"), asst],
+            ..ChatRequest::default()
+        });
+        assert_eq!(
+            b["messages"][1]["content"],
+            json!([
+                {"type": "thinking", "thinking": "look", "signature": ""},
+                {"type": "text", "text": "done"},
+                {"type": "tool_use", "id": "t1", "name": "read", "input": {}}
+            ])
+        );
     }
 }
