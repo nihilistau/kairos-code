@@ -1229,3 +1229,23 @@ The run above carried on in the same folder (the four baseline runs were reused,
   this one), so the wall times rank nothing for certain. What the run does show: with the new note the
   orchestrator splits the work and both slots run at once, which the old note never got it to do.
 - Next: more two-slot team runs to see the spread; whether the room's team tasks should default to two slots.
+
+## 2026-12-16 — `kc tune` on OpenRouter: three edits tried, none kept
+
+`kc tune --skill eval/skills/spec-to-python.md --holdout eval/bench-ledger --holdout-total 84
+-P openrouter-qwen4-35b-a3b --rounds 3 --runs 4 --parallel 4` on Beast, build 3ef0f76, editor the same
+model. 32 runs, about 1.5 h, $0.67 on OpenRouter. Gate: held-out tokens down 10% or more, no score drop.
+
+| | train score | train generated | held-out score | held-out generated | verdict |
+|---|---|---|---|---|---|
+| start | 71.3% | 41,754 | 73.8% | 17,265 | |
+| round 1: step 6, small input first, full size once in the background | 81.7% | 31,582 | 97.3% | 21,263 | rejected (+23%) |
+| round 2: drop the NOTES.md list of rules | 58.7% | 79,867 | 97.0% | 19,260 | rejected (+12%) |
+| round 3: tests as one data table | 90.3% | 43,984 | 84.5% | 16,166 | rejected (-6.4%) |
+
+- The start's held-out score is low because one run's tests failed to collect (0/84); the other three
+  scored 82-83. Every edit beat it on held-out score, so all three were rejected on tokens.
+- Held-out tokens per run under one and the same skill ran from 7.4k to 33.9k (4.5x). With 4 runs a side the
+  mean moves by more than the 10% bar on noise alone, so this gate cannot tell a 10% saving from luck. Train
+  tokens spread even wider (19k to 120k).
+- Next: either many more runs a side (cheap here: about $0.02 a run) or a gate on a less noisy measure.
