@@ -4,26 +4,62 @@ A coding and agent harness in Rust, built to run on a local model on one consume
 cloud models, and Kairos (or any MCP client) can drive it. Beyond code it reaches the desktop: the shell,
 Windows computer use, Blender and Godot.
 
-It was built for one machine (an RTX 2060 running Qwen4-35B-A3B on llama-server) and shaped around that
-machine's costs. Prefill is slow (about 300 tok/s at long context), so the fixed prompt prefix stays small
-(about 1.1k tokens), the conversation is append-only so the server's KV cache keeps hitting, and compaction is
-rare. Subagents take turns on the one GPU slot and park their KV instead of re-reading it. Malformed tool calls
-from a local model are repaired, not failed. `PLAN.md` has the reasoning; `docs/decisions.md` has every call
-made along the way.
+It was built for one machine, an RTX 2060 12 GB with 32 GB of RAM running Qwen4-35B-A3B on llama-server,
+and shaped around that machine's costs. Prefill is slow (about 300-480 tok/s), so the fixed prompt prefix stays
+small (about 1.1k tokens), the conversation is append-only so the server's KV cache keeps hitting, and
+compaction is rare. Subagents take turns on the GPU's slots and park their KV instead of re-reading it.
+Malformed tool calls from a local model are repaired, not failed. `PLAN.md` has the reasoning;
+`docs/decisions.md` has every call made along the way.
 
 Windows is the primary platform. Linux builds and passes the tests; computer use is Windows-only.
+
+## Hardware
+
+The target is one consumer NVIDIA card with 12 GB of VRAM, such as an **RTX 2060 12 GB** or an
+**RTX 3060 12 GB**, with 32 GB of system RAM. Qwen4-35B-A3B is a mixture-of-experts model that activates about
+3B of its 35B parameters per token, so the experts sit in RAM and a cache of them in VRAM.
+
+Every number in this README was measured on one machine: an RTX 2060 12 GB (PCIe 3.0 at x8), 32 GB of RAM,
+Windows. Nothing has been measured on a 3060 yet; it has the same 12 GB and more bandwidth, so the same
+launch lines should fit. Smaller cards can run a smaller model through a profile of their own, and with no
+GPU at all the OpenRouter profiles work as they are.
+
+## Speed
+
+Qwen4-35B-A3B (GSQ-RCO IQ2_S) on llama-server, RTX 2060 12 GB, 128k context with q8 KV. The launch line is in
+`docs/model-notes.md`.
+
+| | Decode | Prefill | VRAM |
+|---|---|---|---|
+| llama.cpp b13368 (v1.2.0), `--load-mode dio`, short prompt | 49.4 tok/s | | 11.3 GB |
+| the same, after a 3.3k-token prompt | 45.3 tok/s | 479 tok/s | 11.3 GB |
+| b13024, 1,200 tokens of new code | 45.2 tok/s | | 11.3 GB |
+| b13024, a 2.8k-token file rewritten (n-gram drafting) | 118.6 tok/s | 384 tok/s | 11.3 GB |
+| b13024, two slots, two requests at once | 62.5 tok/s together (39 alone) | | 11.8 GB |
+
+n-gram drafting (`--spec-type ngram-mod`) guesses tokens from text already in the context, which an agent
+repeats all the time (edits, rewritten files, quoted test output), so rewrites run at two to three times the
+speed of new code.
 
 ## How it scores
 
 `kc eval` builds a spreadsheet engine (a Python package and CLI) from a spec. Then it runs 75 hidden tests
-that the agent never sees, plus 74 edge-case tests. These are runs from `eval/results.csv`:
+that the agent never sees, plus 74 edge-case tests. These runs are from `eval/results.csv` and
+`docs/progress.md`. Runs of the same setup vary a lot, so one run ranks nothing for certain.
 
 | Setup | Hidden tests | Edge cases | Wall time | Cost |
 |---|---|---|---|---|
-| Local Qwen4-35B-A3B (llama-server, RTX 2060), staged prompts | 73/75, 74/75 | 73/74, 68/74 | 66-75 min | $0 |
-| Local, as orchestrator and workers | 75/75, 69/75 | 64/74, 64/74 | 70-91 min | $0 |
+| Local IQ2_S (llama-server, RTX 2060), orchestrator and workers on two slots | 74/75 | 69/74 | 52 min | $0 |
+| Local IQ2_S, one agent, no planning steps | 70/75 | 57/74 | 25 min | $0 |
+| Local IQ4_XS (llama-server, RTX 2060), staged prompts | 73/75, 74/75 | 73/74, 68/74 | 66-75 min | $0 |
+| Local IQ4_XS, as orchestrator and workers | 75/75, 69/75 | 64/74, 64/74 | 70-91 min | $0 |
+| Local IQ4_XS on kairos-code-engine (RTX 2060), staged prompts | 74/75 | 72/74 | 86 min | $0 |
 | Qwen4-35B-A3B on OpenRouter, staged prompts | 75/75 | 72/74 | 14 min | $0.12 |
+| Qwen4-35B-A3B on OpenRouter, orchestrator and workers | 69-75/75 (five runs) | 65-71/74 | 19-155 min | $0.07-0.22 |
 | GLM-5.3 orchestrating Qwen4-35B-A3B workers (OpenRouter) | 75, 75, 74, and 0 when a worker returned empty reports | 70-72/74 | 14-31 min | $0.24-0.59 |
+
+On the second task, a double-entry ledger with 84 hidden tests, one local run on kairos-code-engine passed
+84/84 in 32 min.
 
 `kc dashboard` turns the results into a page with charts, `eval/dashboard.html`.
 
@@ -80,6 +116,7 @@ kc ask -P openrouter-qwen4-35b-a3b "Say hello"
 | `kc ask "question"` | One question, streamed, with token and speed stats |
 | `kc eval` | Run the benchmark and add a row to `eval/results.csv` |
 | `kc dashboard` | Build `eval/dashboard.html` from the results |
+| `kc tune` | Tune one skill file from scored runs: an edit is kept only if runs use at least 10% fewer tokens with no drop in score |
 | `kc serve` | An HTTP API on `127.0.0.1:7878`, with server-sent events and MCP at `/mcp`, and the Kairos room at `/room/` |
 | `kc room` | The Kairos room in its own window (it serves too, unless `kc serve` already is) |
 | `kc mcp` | An MCP server on stdio, so Claude, Kairos or another MCP client can hand kc tasks |
