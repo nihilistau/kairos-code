@@ -2,6 +2,7 @@
 
 use crate::common::{McpArgs, ModelArgs, Printer, TeamArgs};
 use kc_config::settings::{Mode, Settings};
+use kc_core::agent::DEFAULT_TURNS;
 use kc_core::agent::{Agent, Config, DEFAULT_COMPACT_AT, StopReason, Totals};
 use kc_core::permissions::Policy;
 use kc_core::runlog::RunLog;
@@ -33,7 +34,7 @@ pub struct RunArgs {
     #[command(flatten)]
     pub desktop: crate::common::DesktopArgs,
     /// Model requests allowed before stopping.
-    #[arg(long, default_value_t = 60)]
+    #[arg(long, default_value_t = DEFAULT_TURNS)]
     pub max_turns: u32,
     /// Stop after this many completion tokens in total.
     #[arg(long)]

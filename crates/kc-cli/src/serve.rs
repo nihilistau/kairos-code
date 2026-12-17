@@ -2,6 +2,7 @@
 
 use crate::common::{McpArgs, ModelArgs};
 use crate::run::{PermArgs, build_agent, root_of};
+use kc_core::agent::DEFAULT_TURNS;
 use kc_core::runlog::RunLog;
 use kc_server::tasks::{Built, Factory, TaskSpec, Tasks};
 use std::path::PathBuf;
@@ -21,7 +22,7 @@ pub struct TaskArgs {
     #[command(flatten)]
     pub desktop: crate::common::DesktopArgs,
     /// Model requests a task may make, unless it asks for fewer.
-    #[arg(long, default_value_t = 60)]
+    #[arg(long, default_value_t = DEFAULT_TURNS)]
     pub max_turns: u32,
     /// Tasks that run at once; the rest wait. Local tasks share the GPU, so 1 unless every profile is cloud.
     #[arg(long, default_value_t = 1)]

@@ -3,6 +3,7 @@
 //! do no worse on score and take less work. Both tasks pass nearly every test on the models kc is used with,
 //! so the thing tuned is the work a run takes (tokens generated), with the score as a floor.
 
+use kc_core::agent::DEFAULT_TURNS;
 use serde_json::Value;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -46,7 +47,7 @@ pub struct TuneArgs {
     #[arg(long, default_value_t = 0.10)]
     min_gain: f64,
     /// Model requests allowed per run.
-    #[arg(long, default_value_t = 60)]
+    #[arg(long, default_value_t = DEFAULT_TURNS)]
     max_turns: u32,
     /// Where runs, the log and the tuned skill go. Running again with the same folder carries on: finished
     /// runs and saved edits are reused.

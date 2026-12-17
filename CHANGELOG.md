@@ -9,6 +9,10 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+- **Default request limit raised from 60 to 200** (`kc run`, `kc eval`, `kc tune`, `kc serve`; the TUI was
+  already at 200). In the 2026-12-17 harness comparison, 60 cut the spreadsheet benchmark short: 67 and 70/75 at
+  60, against 72/75 uncapped (153 requests, 25 min). `--max-turns` still sets it. Eval rows from before this
+  change were made at 60; pass `--max-turns 60` to compare like with like.
 - **Kept reasoning counts toward compaction.** With `keep_reasoning` on, the compaction threshold counts
   reasoning tokens, and compaction drops reasoning from every kept turn except the newest. The default is
   still off.

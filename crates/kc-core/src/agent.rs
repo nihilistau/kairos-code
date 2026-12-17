@@ -96,7 +96,7 @@ impl Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            max_turns: 60,
+            max_turns: DEFAULT_TURNS,
             max_total_tokens: None,
             reasoning: ReasoningControl::default(),
             plan_reasoning: None,
@@ -150,6 +150,10 @@ impl Spend {
 
 /// See `docs/decisions.md` ("Compaction threshold") for how this was picked.
 pub const DEFAULT_COMPACT_AT: f32 = 0.75;
+
+/// Model requests a session may make before it stops, unless `--max-turns` says otherwise. 60 cut the spreadsheet
+/// benchmark short (the 2026-12-17 harness comparison: 68.5/75 mean at 60, 72/75 with 153 requests used).
+pub const DEFAULT_TURNS: u32 = 200;
 
 /// What the caller sees while the agent works.
 #[derive(Debug, Clone)]
