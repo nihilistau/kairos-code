@@ -42,7 +42,7 @@ pub struct TuiArgs {
     #[command(flatten)]
     pub desktop: crate::common::DesktopArgs,
     /// Model requests allowed per message before stopping.
-    #[arg(long, default_value_t = 200)]
+    #[arg(long, default_value_t = kc_core::agent::DEFAULT_TURNS)]
     pub max_turns: u32,
     /// Write a JSONL log of requests, tool calls and permission decisions.
     #[arg(long)]

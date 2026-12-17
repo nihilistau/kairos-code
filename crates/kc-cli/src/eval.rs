@@ -5,6 +5,7 @@
 use crate::common::{ModelArgs, Printer, TeamArgs};
 use crate::run::{PermArgs, build_agent, summary};
 use kc_config::settings::Mode;
+use kc_core::agent::DEFAULT_TURNS;
 use kc_core::agent::{StopReason, Totals};
 use kc_core::runlog::RunLog;
 use std::path::{Path, PathBuf};
@@ -36,7 +37,7 @@ pub struct EvalArgs {
     #[command(flatten)]
     pub team: TeamArgs,
     /// Model requests allowed per prompt.
-    #[arg(long, default_value_t = 60)]
+    #[arg(long, default_value_t = DEFAULT_TURNS)]
     pub max_turns: u32,
     /// Where to build (default: eval/runs/<time>-<profile>-<arm>).
     #[arg(long)]
