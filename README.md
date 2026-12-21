@@ -1,7 +1,7 @@
 # Kairos Code
 
 A coding and agent harness in Rust, built to run on a local model on one consumer GPU. It can also hand work to
-cloud models, and Kairos (or any MCP client) can drive it. Beyond code it reaches the desktop: the shell,
+cloud models, and [Kairos](https://github.com/nihilistau/Kairos) (or any MCP client) can drive it. Beyond code it reaches the desktop: the shell,
 Windows computer use, Blender and Godot.
 
 It was built for one machine, an RTX 2060 12 GB with 32 GB of RAM running Qwen4-35B-A3B on llama-server,
@@ -264,8 +264,18 @@ same task can be scored with and without it.
 - `docs/IDEAS.md`: what's next
 - `CHANGELOG.md`: release notes
 
-The engine track (a fork of kairos-engine tuned for this model) is in
+The engine track (a fork of [kairos-engine](https://github.com/nihilistau/kairos-engine) tuned for this model) is in
 [kairos-code-engine](https://github.com/nihilistau/kairos-code-engine).
 On the same RTX 2060 and IQ4_XS quant, with `--cpu-experts 10` it decodes at 42.0 tok/s at 128k and 41.8 at
 256k, ahead of llama.cpp v1.2.0 (40.4 and 40.6), and 42.4 at 32k, behind it (44.5). kc's default stays on
 llama-server for now, because the engine can't load the faster IQ2_S quant yet.
+
+## Related projects
+
+- [Kairos](https://github.com/nihilistau/Kairos): a local-first AI companion with durable, auditable memory. It can
+  hand coding work to kc.
+- [kairos-code-engine](https://github.com/nihilistau/kairos-code-engine): the CUDA engine for Qwen4-35B-A3B described
+  above.
+- [kairos-engine](https://github.com/nihilistau/kairos-engine): the engine it was forked from, built for Kairos.
+- [Primer](https://github.com/nihilistau/Primer): an offline illustrated primer, where any idea you click branches into
+  new pages.
