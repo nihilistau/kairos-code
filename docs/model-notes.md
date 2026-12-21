@@ -23,10 +23,13 @@ Launch used by the test-project coding runs (128k, q8 KV) — this is the server
 `profiles/qwen4-35b-local.toml` targets, port 8080, alias `qwen4-35b`:
 
 ```
-D:\llama.cpp13024-cu124\llama-server.exe -m D:\Files\Models\Qwen4-35b-A3-Uncensored\Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-trunk.gguf --ple F:\llama-ple\Qwen4-35B-A3B-Uncensored-AD-PLE.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 5120 -c 131072 -ctk q8_0 -ctv q8_0 --parallel 1 --jinja --alias qwen4-35b --port 8080
+D:\llama.cpp\b13024-cu124\llama-server.exe -m D:\Files\Models\Qwen4-35b-A3-Uncensored\Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-trunk.gguf --ple F:\llama-ple\Qwen4-35B-A3B-Uncensored-AD-PLE.gguf --load-mode mmap --lazy-mode on -ngl 99 -fa on -ncmoe 40 --moe-cache-mib 5120 -c 131072 -ctk q8_0 -ctv q8_0 --parallel 1 --jinja --alias qwen4-35b --port 8080
 ```
 
 ## Qwen4-35B-A3B GSQ-RCO IQ2_S (tried 2026-12-12)
+
+Download: [ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF),
+the `IQ2_S` trunk and `ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf` (35 GB together).
 
 `C:\Files\Models\Qwen4-35B-A3B-GSQ-RCO-IQ2_S`: the same `qwen4exp` architecture, a 13.4 GB trunk
 (`...-IQ2_S-00001-of-00002.gguf`, file type IQ2_S, mixed IQ1_S to Q8_0 tensors) whose part 2 is the n-gram
@@ -99,7 +102,7 @@ requests, never a read timeout, so a slow first request is slow but can't fail.
 
 ## As a coding agent
 
-From `D:\Files\Projects	est-project` (spec: a spreadsheet engine package + CLI, scored by 75 hidden tests).
+From `D:\Files\Projects\test-project` (spec: a spreadsheet engine package + CLI, scored by 75 hidden tests).
 Snapshot 2026-12-07 00:40 AEDT; the local Claude Code arms and some OpenRouter arms were still running.
 
 | Arm | Model | Hidden tests | Wall | Notes |
