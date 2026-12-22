@@ -9,6 +9,8 @@ for new capabilities (the `docs/IDEAS.md` work) and patch versions for fixes.
 
 ## Unreleased
 
+- **`kc-start.ps1 -Engine` turns drafting on** (`--draft 31`; `KC_DRAFT` changes it, 0 turns it off). File rewrites
+  on kairos-code-engine go from 38 to 104 tok/s at 128k. It needs an engine built from kairos-code-engine PR 18 or later.
 - **Default request limit raised from 60 to 200** (`kc run`, `kc eval`, `kc tune`, `kc serve`; the TUI was
   already at 200). In the 2026-12-17 harness comparison, 60 cut the spreadsheet benchmark short: 67 and 70/75 at
   60, against 72/75 uncapped (153 requests, 25 min). `--max-turns` still sets it. Eval rows from before this

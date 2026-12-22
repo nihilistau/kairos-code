@@ -99,12 +99,12 @@ For the OpenRouter profiles, put the key in `~/.kairos-code/keys/openrouter.txt`
 `KC_PROFILE`. Any server that speaks the OpenAI chat API (LM Studio, vLLM, llama-server) or the Anthropic
 Messages API works through a profile of your own. `docs/profiles.md` covers every field.
 
-On Windows, `kc-start.ps1` (or `kc-start.bat`) starts the local model server with the settings measured
-best on the RTX 2060, waits for it and warms it up, then runs kc with the matching profile. `-Slots 2` starts
-two slots, `-Engine` starts kairos-code-engine with `--cpu-experts 10` instead, `-ServerOnly` stops after the
-server, `-Stop` stops it, and anything else goes to kc (`.\kc-start.ps1 room`). It never leaves two model
-servers running. The model paths are this machine's; the script header lists the environment variables that
-change them.
+On Windows, `kc-start.ps1` (or `kc-start.bat`) starts the local model server with the settings measured best on the
+RTX 2060, waits for it and warms it up, then runs kc with the matching profile. `-Slots 2` starts two slots,
+`-Engine` starts kairos-code-engine with `--cpu-experts 10` and drafting on (`--draft 31`, faster file rewrites; set
+`KC_DRAFT=0` to turn it off) instead, `-ServerOnly` stops after the server, `-Stop` stops it, and anything else goes
+to kc (`.\kc-start.ps1 room`). It never leaves two model servers running. The model paths are this machine's; the
+script header lists the environment variables that change them.
 
 Check that the model answers:
 
@@ -275,8 +275,12 @@ With `--cpu-experts 10` it is ahead of llama.cpp v1.2.0 at every context size me
 | 128k | 47.0 | 38.4 |
 | 256k | 48.2 | 38.0 |
 
-The card was throttling from heat in every run; llama.cpp's best on 2026-12-17 was 44.5, 40.4 and 40.6. kc's
-default stays on llama-server for now, because the engine can't load the smaller IQ2_S quant yet.
+With drafting (`--draft 31`, on by default in `kc-start.ps1 -Engine`), rewriting a file that is already in the
+conversation runs at 102 tok/s at 32k and 104 at 128k, against 41 and 38 without it. llama.cpp with its own n-gram
+drafting did 52 and 41 on the same quant. Text that repeats nothing keeps its speed.
+
+In the table's runs the card was throttling from heat every time; llama.cpp's best on 2026-12-17 was 44.5, 40.4 and
+40.6. kc's default stays on llama-server for now, because the engine can't load the smaller IQ2_S quant yet.
 
 ## Related projects
 
